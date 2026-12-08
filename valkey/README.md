@@ -52,8 +52,10 @@ Output: `<out-dir>/valkey-8.1.12-<platform>.tar.gz` and `.sha256`, written only 
 archive has been validated and has passed the gate. **Outputs are never overwritten.** Before
 building anything, the run fails if either final name already exists in `<out-dir>`, printing
 the path to remove by hand. At the end, both files are first written under names unique to
-the run (`.<name>.tar.gz.<pid>.<random>`, created with noclobber), then each is linked to its
-final name with `ln`, which refuses an existing name atomically, **checksum first, archive
+the run (`.<name>.tar.gz.<pid>.<random>`, created with noclobber and tracked by the exit
+trap before creation), then each is linked to its
+final name with Python's `os.link`, which refuses an existing name of any kind (file,
+directory or link) atomically, **checksum first, archive
 last**, while the lock is held. So an archive's presence implies its checksum is already
 there. An interrupted run leaves at most a checksum without an archive, which the next run
 reports as an existing output to clear by hand. The tarball has one top-level directory

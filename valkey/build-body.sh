@@ -358,26 +358,34 @@ echo "gate passed: redis-server and redis-cli by name from $tree"
 # 10. Publish. publish <archive>: <archive> and its checksum into $out as $name.tar.gz and
 #     $name.tar.gz.sha256, never overwriting. Each is first written under a name unique to this
 #     run (created with noclobber; the exit trap removes it), then linked to its final name with
-#     `ln`, which refuses an existing name atomically, and the run-unique name removed. The
+#     os.link (final_link), which refuses an existing name atomically, and the run-unique name
+#     removed. The
 #     checksum goes first and the archive last, so an archive's presence implies its
 #     checksum's: an interrupted run leaves at most a checksum without an archive, which the
 #     next run reports as an existing output to remove by hand.
 log "publishing"
+# final_link <file> <final name>: a hard link with Python's os.link, which fails when the final
+# name exists in any form (file, directory, link), where `ln` would put the link inside a
+# directory found there.
+final_link() {
+  "$python" -I -c 'import os, sys; os.link(sys.argv[1], sys.argv[2])' "$1" "$2"
+}
 publish() {
-  local src=$1 run_id new digest
+  local src=$1 run_id digest
   run_id=$$.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  new="$out/.$name.tar.gz.$run_id"
-  (set -C; : >"$new") || fail "cannot create $new"
-  pub_tar=$new
-  new="$out/.$name.tar.gz.sha256.$run_id"
-  (set -C; : >"$new") || fail "cannot create $new"
-  pub_sum=$new
+  # Each run-unique name is tracked for the exit trap before it is created, so a signal can
+  # never leave a created file untracked; if creation fails (the name exists: not ours), the
+  # tracking is dropped before failing.
+  pub_tar="$out/.$name.tar.gz.$run_id"
+  if ! (set -C; : >"$pub_tar"); then pub_tar=''; fail "cannot create $out/.$name.tar.gz.$run_id"; fi
+  pub_sum="$out/.$name.tar.gz.sha256.$run_id"
+  if ! (set -C; : >"$pub_sum"); then pub_sum=''; fail "cannot create $out/.$name.tar.gz.sha256.$run_id"; fi
   cp "$src" "$pub_tar"
   cmp -s "$src" "$pub_tar" || fail "copying the archive into $out changed it"
   digest=$(sha256 "$pub_tar")
   printf '%s  %s\n' "$digest" "$name.tar.gz" >"$pub_sum"
-  ln "$pub_sum" "$out/$name.tar.gz.sha256" || fail "$out/$name.tar.gz.sha256 exists; outputs are never overwritten"
-  ln "$pub_tar" "$out/$name.tar.gz" || fail "$out/$name.tar.gz exists; outputs are never overwritten"
+  final_link "$pub_sum" "$out/$name.tar.gz.sha256" || fail "$out/$name.tar.gz.sha256 exists; outputs are never overwritten"
+  final_link "$pub_tar" "$out/$name.tar.gz" || fail "$out/$name.tar.gz exists; outputs are never overwritten"
   rm -f "$pub_sum" "$pub_tar"
   pub_tar='' pub_sum=''
 }

@@ -449,28 +449,36 @@ echo "gate passed: initdb, pgcrypto + uuid-ossp, America/New_York, ICU $ICU_COLL
 log "publishing"
 # publish <archive>: <archive> and its checksum into $OUT as $NAME.tar.gz and
 # $NAME.tar.gz.sha256, never overwriting. Each is first written under a name unique to this run
-# (created with noclobber; the exit trap removes it), then linked to its final name with `ln`,
-# which refuses an existing name atomically, and the run-unique name removed. The checksum
+# (created with noclobber; the exit trap removes it), then linked to its final name with
+# os.link (final_link), which refuses an existing name atomically, and the run-unique name
+# removed. The checksum
 # goes first and the archive last, so an archive's presence implies its checksum's: an
 # interrupted run leaves at most a checksum without an archive, which the next run reports as
 # an existing output to remove by hand.
+# final_link <file> <final name>: a hard link with Python's os.link, which fails when the final
+# name exists in any form (file, directory, link), where `ln` would put the link inside a
+# directory found there.
+final_link() {
+  /usr/bin/python3 -I -c 'import os, sys; os.link(sys.argv[1], sys.argv[2])' "$1" "$2"
+}
 publish() {
-  local src=$1 run_id new digest
+  local src=$1 run_id digest
   run_id=$$.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  new=$OUT/.$NAME.tar.gz.$run_id
-  (set -C; : > "$new") || fail "cannot create $new"
-  pub_tar=$new
-  new=$OUT/.$NAME.tar.gz.sha256.$run_id
-  (set -C; : > "$new") || fail "cannot create $new"
-  pub_sum=$new
+  # Each run-unique name is tracked for the exit trap before it is created, so a signal can
+  # never leave a created file untracked; if creation fails (the name exists: not ours), the
+  # tracking is dropped before failing.
+  pub_tar=$OUT/.$NAME.tar.gz.$run_id
+  if ! (set -C; : > "$pub_tar"); then pub_tar=''; fail "cannot create $OUT/.$NAME.tar.gz.$run_id"; fi
+  pub_sum=$OUT/.$NAME.tar.gz.sha256.$run_id
+  if ! (set -C; : > "$pub_sum"); then pub_sum=''; fail "cannot create $OUT/.$NAME.tar.gz.sha256.$run_id"; fi
   cp "$src" "$pub_tar"
   cmp -s "$src" "$pub_tar" || fail "copying the archive into $OUT changed it"
   digest=$(shasum -a 256 "$pub_tar" | cut -d' ' -f1)
   case "$digest" in *[!0-9a-f]*|'') fail "no digest for $pub_tar" ;; esac
   [ ${#digest} = 64 ] || fail "digest '$digest' is not SHA-256"
   printf '%s  %s\n' "$digest" "$NAME.tar.gz" > "$pub_sum"
-  ln "$pub_sum" "$OUT/$NAME.tar.gz.sha256" || fail "$OUT/$NAME.tar.gz.sha256 exists; outputs are never overwritten"
-  ln "$pub_tar" "$OUT/$NAME.tar.gz" || fail "$OUT/$NAME.tar.gz exists; outputs are never overwritten"
+  final_link "$pub_sum" "$OUT/$NAME.tar.gz.sha256" || fail "$OUT/$NAME.tar.gz.sha256 exists; outputs are never overwritten"
+  final_link "$pub_tar" "$OUT/$NAME.tar.gz" || fail "$OUT/$NAME.tar.gz exists; outputs are never overwritten"
   rm -f "$pub_sum" "$pub_tar"
   pub_tar='' pub_sum=''
 }
