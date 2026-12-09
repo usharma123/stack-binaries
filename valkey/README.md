@@ -1,7 +1,7 @@
 # Valkey 8 for the `redis` preset (draft recipe)
 
 After the mise cutover (Stack issue #69), the `redis` preset runs **Valkey 8** (BSD-3-Clause), built here
-from the official source release and published by `stack-binaries`. The tree keeps the
+from the official source release. `stack-binaries` will publish it; nothing is published yet. The tree keeps the
 `redis-server` / `redis-cli` names as relative symlinks, so Stack's preset (`redis-server` on
 PATH, `src/supervisor.rs:2680`) and project tasks that call `redis-cli` keep working.
 
@@ -128,7 +128,7 @@ Two builds in two different work directories gave this same archive, byte for by
 - Every symlink is a bare sibling name (never empty, `.`, `..` or anything with a `/`), and
   following such names from the link's own directory ends at a regular file within four hops
   (upstream chains `redis-check-rdb` -> `valkey-check-rdb` -> `valkey-server`). That is what
-  Stack's extractor accepts (`mise/runtime-foundation`, `src/runtime/archive.rs`).
+  Stack's extractor accepts (`src/runtime/archive.rs` in Stack).
 - The real executables (regular files with any execute bit, the packer's own predicate) are
   exactly `valkey-server`, `valkey-cli` and `valkey-benchmark`, and every one is inspected. A
   failing `otool`/`readelf` stops the build, as does an empty listing. Listings are matched
@@ -192,7 +192,7 @@ $BIN/redis-server` and the same for cli, benchmark, check-rdb, check-aof and sen
 - Unverified: whether Valkey's test suite (`./runtest`) should run in CI before publishing. It
   takes minutes and needs `tclsh`, so it is not part of this draft.
 
-## Compatibility summary (details in the coordinator report)
+## Compatibility summary
 
 - **Valkey 8 cannot open data from any Redis that mise installs today.** Redis 7.4.7 writes RDB
   version 12 and Redis 8.12.1 writes 17. Valkey 8.1 reads up to 11, and refuses `REDIS` files

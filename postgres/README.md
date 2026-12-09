@@ -66,7 +66,9 @@ JOBS=2 postgres/build-macos.sh <work dir> <output dir>
   `built on:` string is the pinned date (it was the only file that differed between two
   builds before). Two fresh builds in different work directories on this machine gave the
   same archive: macOS arm64, 28,418,287 bytes, SHA-256
-  `7ff9bc1972af712f5919bf8337401f3e7bb1ce74bb6710483ef8d390d53d662c`.
+  `7ff9bc1972af712f5919bf8337401f3e7bb1ce74bb6710483ef8d390d53d662c`. That build predates this
+  repository's layout; the top-level README explains why a fresh build here gives another
+  digest.
 - **Archive validation** (`reprotar.py validate`, on the archive, not the stage, with blunt
   rules and no path normalisation): a gzip header with no name or timestamp; one top
   directory; member names with no empty, `.` or `..` component and no leading `/`; every
@@ -95,7 +97,7 @@ JOBS=2 postgres/build-macos.sh <work dir> <output dir>
 
 ## ICU rule
 
-PostgreSQL 17 trees stay on **ICU major 78** for their whole life (coordinator decision,
+PostgreSQL 17 trees stay on **ICU major 78** for their whole life (project decision,
 2026-12-08). Clusters created by the conda build recorded ICU collation version 153.136
 (ICU 78.3) for every ICU collation. A different ICU major changes collator versions, which
 gives version-mismatch warnings and can leave indexes on ICU-collated text in the wrong order
@@ -108,7 +110,7 @@ when the gate passes.
 
 - The 45 contrib extensions PostgreSQL builds, the same set as the conda build. No
   third-party extensions (no pgvector, no PostGIS).
-- Only the current minor of each major is published. The `stack.lock` v3-to-v4 migration
+- Only the current minor of each major will be published (nothing is published yet). The `stack.lock` v3-to-v4 migration
   re-locks, so older minors need no tarballs.
 - Licence notices in `share/licenses/`: `postgresql/COPYRIGHT`, `icu/LICENSE`,
   `openssl/LICENSE.txt`, `lz4/LICENSE` (the library's BSD-2-Clause), `zstd/LICENSE` and

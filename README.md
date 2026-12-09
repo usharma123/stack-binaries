@@ -64,8 +64,10 @@ which the next run reports as an existing output.
 ## Reproducibility
 
 Archives are packed deterministically: sorted members, owner 0:0, every mtime set to the
-release's `SOURCE_DATE_EPOCH`, normalised modes, `gzip -n`. No build path reaches the
-binaries. Two fresh builds of each recipe in different work directories gave byte-identical
+release's `SOURCE_DATE_EPOCH`, normalised modes, `gzip -n`. The caller's work and output
+directories never reach the binaries. Postgres is built under one fixed internal root, which
+stays in the tree as strings (`pg_config`, OpenSSL's module paths) and is not needed at run
+time: the recipe's gate runs the installed tree with that root unavailable. Two fresh builds of each recipe in different work directories gave byte-identical
 archives.
 
 **Limit:** this was shown on one macOS arm64 machine only. Reproducibility across machines,

@@ -1,9 +1,9 @@
 # `redis` preset version mapping after the Valkey cutover
 
-Draft for the coordinator; no Stack code is changed. Paths (`src/...`) are in Stack's
+Draft; no Stack code is changed. Paths (`src/...`) are in Stack's
 repository at `5d35a152`.
 
-## Rule (coordinator decision)
+## Rule
 
 The `redis` preset accepts exactly four version requests, and all four select **Valkey 8.1.x**
 (the newest 8.1 release the catalog publishes, 8.1.12 today):
