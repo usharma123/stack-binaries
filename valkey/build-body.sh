@@ -176,7 +176,10 @@ export GIT_CEILING_DIRECTORIES="$work" SOURCE_DATE_EPOCH
 # linker's debug map (N_OSO: object paths and mtimes) also feeds LC_UUID, so it is written
 # relative (-oso_prefix) and with zero dates (ZERO_AR_DATE) before strip removes it. Both
 # makefiles append these environment values to their own flags.
-build_env=(CFLAGS="-ffile-prefix-map=$src=." LDFLAGS=)
+# On Linux the linker's build ID is a hash taken before strip, over debug sections that still
+# name this build's directories (the vendored dependencies and the link-time optimiser's
+# temporary objects are not covered by the prefix map), so it is left out.
+build_env=(CFLAGS="-ffile-prefix-map=$src=." LDFLAGS="-Wl,--build-id=none")
 case "$platform" in
   macos-*) build_env=(CFLAGS="-ffile-prefix-map=$src=." LDFLAGS="-Wl,-oso_prefix,$src/" ZERO_AR_DATE=1) ;;
 esac
@@ -263,6 +266,8 @@ while IFS= read -r b; do
           *) fail "$rel: unexpected shared library $n" ;; esac
       done <<< "$needed"
       if grep -Eq '\((RPATH|RUNPATH)\)' <<< "$dyn"; then fail "$rel: has an RPATH/RUNPATH"; fi
+      notes=$(readelf -n "$b") || fail "readelf -n failed on $rel"
+      if grep -q 'Build ID' <<< "$notes"; then fail "$rel: has a build ID (it depends on the build directory)"; fi
       ;;
   esac
 done <<< "$executables"
