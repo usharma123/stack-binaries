@@ -162,6 +162,9 @@ case "$platform" in
   macos-*) malloc=libc ;;
 esac
 make_flags=(BUILD_TLS=no USE_SYSTEMD=no MALLOC="$malloc" USE_REDIS_SYMLINKS=yes V=1 CC="$CC")
+# jemalloc fixes its page size when it is built. arm64 Linux kernels run 4, 16 or 64 KiB pages,
+# so build for the largest: a binary built for 64 KiB pages also runs on smaller ones.
+[ "$platform" = linux-arm64 ] && make_flags+=(JEMALLOC_CONFIGURE_OPTS=--with-lg-page=16)
 # src/mkreleasehdr.sh stamps the binary with `git show-ref` of whatever repository encloses the
 # source (sha=00000000 is right for a tarball build) and with `uname -n`-`date` unless
 # SOURCE_DATE_EPOCH is set. Stop git at the work directory and pin the epoch, so no host name

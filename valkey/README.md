@@ -187,9 +187,9 @@ unchanged, and has not run it yet. Notes:
   glibc symbol versions make a newer build refuse to load on older systems. That matches the
   plan's rule of linking against system libc (no RPATH, nothing else to relocate).
 - `MALLOC=jemalloc` (static, vendored). jemalloc's page size is fixed when it is built: an arm64 build
-  made on a 4 KiB-page host fails on 64 KiB-page kernels (some RHEL/Ampere setups). Either
-  build arm64 with `JEMALLOC_CONFIGURE_OPTS=--with-lg-page=16` or use `MALLOC=libc` on arm64.
-  This is a decision; it has not been tested.
+  made on a 4 KiB-page host fails on 64 KiB-page kernels (some RHEL/Ampere setups). The
+  linux-arm64 build therefore passes `JEMALLOC_CONFIGURE_OPTS=--with-lg-page=16`, which also
+  runs on 4 and 16 KiB pages. CI tests it on a 4 KiB-page runner only.
 - aarch64 gets `-funwind-tables` from upstream's Makefile automatically.
 - The `readelf` check in `build-body.sh` replaces `otool`; no codesigning step.
 - `install` (not `cp -pf`) is used by `make install` on Linux; links are created identically.
