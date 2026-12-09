@@ -1,0 +1,17 @@
+# Build outputs (archives, checksums and run-unique temporaries)
+*.tar.gz
+*.tar.gz.sha256
+.*.tar.gz.*
+*.tar
+
+# Work and output directories, when kept inside the checkout
+/work/
+/out/
+/build/
+/dist/
+/target/
+
+# Local tooling
+__pycache__/
+*.pyc
+.DS_Store
