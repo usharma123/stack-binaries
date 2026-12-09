@@ -177,15 +177,19 @@ $BIN/redis-server` and the same for cli, benchmark, check-rdb, check-aof and sen
   `server_name:valkey`, `valkey_version:8.1.12`. `redis_mode:` is renamed `server_mode:`
   unless `extended-redis-compatibility yes`. `HELLO 3` answers `server valkey`, `version 8.1.12`.
 
-## Linux x64 / arm64 (glibc): not built here
+## Linux x64 / arm64 (glibc)
+
+The same `build.sh` builds Linux tarballs; CI runs it in AlmaLinux 8 (`ci/linux-build.sh`),
+unchanged, and has not run it yet. Notes:
+
 
 - Build on the oldest glibc to support (for example AlmaLinux 8 / manylinux_2_28, glibc 2.28).
   glibc symbol versions make a newer build refuse to load on older systems. That matches the
   plan's rule of linking against system libc (no RPATH, nothing else to relocate).
 - `MALLOC=jemalloc` (static, vendored). jemalloc's page size is fixed when it is built: an arm64 build
-  made on a 4 KiB-page host fails on 64 KiB-page kernels (some RHEL/Ampere setups). Either
-  build arm64 with `JEMALLOC_CONFIGURE_OPTS=--with-lg-page=16` or use `MALLOC=libc` on arm64.
-  This is a decision; it has not been tested.
+  made on a 4 KiB-page host fails on 64 KiB-page kernels (some RHEL/Ampere setups). The
+  linux-arm64 build therefore passes `JEMALLOC_CONFIGURE_OPTS=--with-lg-page=16`, which also
+  runs on 4 and 16 KiB pages. CI tests it on a 4 KiB-page runner only.
 - aarch64 gets `-funwind-tables` from upstream's Makefile automatically.
 - The `readelf` check in `build-body.sh` replaces `otool`; no codesigning step.
 - `install` (not `cp -pf`) is used by `make install` on Linux; links are created identically.

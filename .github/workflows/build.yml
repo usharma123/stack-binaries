@@ -1,0 +1,299 @@
+# Builds the Postgres and Valkey tarballs for macos-arm64, linux-x64 and linux-arm64 with the
+# recipes in this repository, twice each in separate jobs, and fails unless both builds of
+# every tarball are byte-identical, every tarball passes its archive, licence and library
+# checks, and every tarball passes a smoke test on a clean runner. A release is created only
+# by a manually dispatched run on main with the `release` input set, after all of that passed.
+name: build
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: >-
+          Create immutable GitHub release(s) from this run's tarballs: tag postgres-<version>
+          and/or valkey-<version>. Only on main; refused if the tag exists. "none" only builds
+          and checks.
+        type: choice
+        options: [none, postgres, valkey, both]
+        default: none
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # AlmaLinux 8.10 (glibc 2.28), multi-arch index digest. Linux tarballs are built in it, so
+  # they need glibc 2.28 or newer, and smoke-tested in it as the oldest supported system.
+  ALMALINUX_IMAGE: docker.io/library/almalinux:8.10@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+  # Highest glibc symbol version a Linux binary may require (ci/check-tree.sh).
+  GLIBC_MAX: '2.28'
+  # Highest minimum macOS a macOS binary may declare (Postgres targets 11.0, Valkey 13.0).
+  MACOS_MINOS_MAX: '13.0'
+  # Both macOS builds of a tarball must use the same Xcode; the job fails if the runner image
+  # does not have this one.
+  XCODE_VERSION: '16.4'
+
+jobs:
+  build:
+    name: build ${{ matrix.recipe }} ${{ matrix.platform }} (${{ matrix.attempt }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.recipe == 'postgres' && 90 || 30 }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [postgres, valkey]
+        platform: [macos-arm64, linux-x64, linux-arm64]
+        attempt: [a, b]
+        include:
+          - platform: macos-arm64
+            runner: macos-15
+            jobs: 3
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            jobs: 4
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            jobs: 4
+    steps:
+      - name: Check out the recipes
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        if: runner.os == 'macOS'
+        run: |
+          xcode="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [ ! -d "$xcode" ]; then
+            echo "::error::$xcode is not on this runner image; installed: $(echo /Applications/Xcode*.app)"
+            exit 1
+          fi
+          sudo xcode-select --switch "$xcode/Contents/Developer"
+
+      # The two attempts use work directories at different paths, so a build path leaking
+      # into a tarball shows up as a reproducibility failure.
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        env:
+          RECIPE: ${{ matrix.recipe }}
+          ATTEMPT: ${{ matrix.attempt }}
+          JOBS: ${{ matrix.jobs }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          case "$ATTEMPT" in a) work="$RUNNER_TEMP/work-a" ;; b) work="$RUNNER_TEMP/b/other/work-b" ;; esac
+          {
+            echo "runner image: ${ImageOS:-} ${ImageVersion:-}"
+            sw_vers
+            xcodebuild -version
+            echo "SDK $(xcrun --sdk macosx --show-sdk-version)"
+            /usr/bin/clang --version | head -n 1
+            /usr/bin/python3 --version
+          } > "$out/toolchain.txt"
+          case "$RECIPE" in
+            postgres) JOBS="$JOBS" postgres/build-macos.sh "$work" "$out" ;;
+            valkey) JOBS="$JOBS" valkey/build.sh "$work" "$out" ;;
+          esac
+
+      - name: Build (Linux, in AlmaLinux 8)
+        if: runner.os == 'Linux'
+        env:
+          RECIPE: ${{ matrix.recipe }}
+          ATTEMPT: ${{ matrix.attempt }}
+          JOBS: ${{ matrix.jobs }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          case "$ATTEMPT" in a) work=/home/builder/work-a ;; b) work=/home/builder/b/other/work-b ;; esac
+          # The recipes fail if the output directory's path appears anywhere in the tree, so the
+          # mount point must not be a string ordinary files contain ("/out" matches "/output").
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$out:/stack-binaries-output" \
+            "$ALMALINUX_IMAGE" \
+            /bin/bash /src/ci/linux-build.sh "$RECIPE" "$(id -u)" "$work" /stack-binaries-output "$JOBS"
+
+      - name: Upload the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.recipe }}-${{ matrix.platform }}-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 14
+
+  compare:
+    name: reproducible ${{ matrix.recipe }} ${{ matrix.platform }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [postgres, valkey]
+        platform: [macos-arm64, linux-x64, linux-arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.recipe }}-${{ matrix.platform }}-a
+          path: ${{ runner.temp }}/a
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.recipe }}-${{ matrix.platform }}-b
+          path: ${{ runner.temp }}/b
+      - name: Compare the two builds and check the archive
+        env:
+          RECIPE: ${{ matrix.recipe }}
+          PLATFORM: ${{ matrix.platform }}
+        run: ci/compare.sh "$RUNNER_TEMP/a" "$RUNNER_TEMP/b" "$RECIPE" "$PLATFORM"
+
+  smoke:
+    name: smoke ${{ matrix.recipe }} ${{ matrix.target }}
+    needs: compare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [postgres, valkey]
+        target: [macos-arm64, linux-x64, linux-x64-el8, linux-arm64, linux-arm64-el8]
+        include:
+          # The runner itself: macOS 15, and Ubuntu 24.04 (glibc 2.39) for Linux.
+          - target: macos-arm64
+            platform: macos-arm64
+            runner: macos-15
+            checks: tree
+          - target: linux-x64
+            platform: linux-x64
+            runner: ubuntu-24.04
+            checks: tree,ldd
+          - target: linux-arm64
+            platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            checks: tree,ldd
+          # A bare AlmaLinux 8 container (glibc 2.28, nothing installed), unprivileged and
+          # without network: the oldest system the Linux tarballs claim to support.
+          - target: linux-x64-el8
+            platform: linux-x64
+            runner: ubuntu-24.04
+            checks: ldd
+            el8: true
+          - target: linux-arm64-el8
+            platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            checks: ldd
+            el8: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.recipe }}-${{ matrix.platform }}-a
+          path: ${{ runner.temp }}/in
+      - name: Verify the checksum
+        working-directory: ${{ runner.temp }}/in
+        run: |
+          if command -v sha256sum > /dev/null; then sha256sum --check --strict ./*.tar.gz.sha256
+          else shasum -a 256 --check --strict ./*.tar.gz.sha256; fi
+      - name: Smoke test on the runner
+        if: ${{ !matrix.el8 }}
+        env:
+          RECIPE: ${{ matrix.recipe }}
+          PLATFORM: ${{ matrix.platform }}
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          . postgres/versions.env
+          export EXPECTED_ICU_COLLATOR="$ICU_COLLATOR_VERSION"
+          ci/smoke.sh "$RECIPE" "$PLATFORM" "$(ls "$RUNNER_TEMP"/in/*.tar.gz)" "$CHECKS"
+      - name: Smoke test in AlmaLinux 8
+        if: ${{ matrix.el8 }}
+        env:
+          RECIPE: ${{ matrix.recipe }}
+          PLATFORM: ${{ matrix.platform }}
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          . postgres/versions.env
+          # initdb needs a passwd entry for the user it runs as; the image has no tools to add
+          # one as non-root, so the files are supplied.
+          printf 'root:x:0:0:root:/root:/bin/bash\nsmoke:x:%s:%s:smoke:/tmp:/bin/bash\n' "$(id -u)" "$(id -g)" > "$RUNNER_TEMP/passwd"
+          printf 'root:x:0:\nsmoke:x:%s:\n' "$(id -g)" > "$RUNNER_TEMP/group"
+          tarball=$(basename "$(ls "$RUNNER_TEMP"/in/*.tar.gz)")
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp --env EXPECTED_ICU_COLLATOR="$ICU_COLLATOR_VERSION" \
+            --volume "$GITHUB_WORKSPACE/ci:/ci:ro" \
+            --volume "$RUNNER_TEMP/in:/in:ro" \
+            --volume "$RUNNER_TEMP/passwd:/etc/passwd:ro" \
+            --volume "$RUNNER_TEMP/group:/etc/group:ro" \
+            "$ALMALINUX_IMAGE" \
+            /bin/bash /ci/smoke.sh "$RECIPE" "$PLATFORM" "/in/$tarball" "$CHECKS"
+
+  manifest:
+    name: manifest
+    needs: [compare, smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*-a
+          path: ${{ runner.temp }}/builds
+      - name: Write the release directories and manifests
+        env:
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 -I ci/manifest.py "$RUNNER_TEMP/builds" "$RUNNER_TEMP/release" "$REPO" "$GITHUB_SHA" "$RUN_URL"
+          { echo '```'; cat "$RUNNER_TEMP"/release/*/*-manifest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the release assets and manifests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: release ${{ inputs.release }}
+    # Never on push or pull_request: only a manual dispatch on main with an explicit choice,
+    # and only when every build, comparison, smoke test and the manifest succeeded.
+    needs: [build, compare, smoke, manifest]
+    if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.release != 'none' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release
+      - name: Create the release(s)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SELECTION: ${{ inputs.release }}
+        run: ci/publish.sh "$RUNNER_TEMP/release" "$SELECTION"
