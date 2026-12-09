@@ -36,7 +36,9 @@ while IFS= read -r f; do
   while IFS= read -r line; do
     line=${line#"${line%%[![:space:]]*}"}
     case "$line" in
-      ''|linux-vdso.so.*|linux-gate.so.*|*'not found'*) continue ;;
+      # "statically linked" is what ldd prints for a shared library with no dependencies
+      # (ICU's data library): nothing is loaded, so there is nothing to check.
+      ''|linux-vdso.so.*|linux-gate.so.*|*'not found'*|'statically linked') continue ;;
       *' => '*) name=${line%% => *} path=${line#* => }; path=${path%% (*} ;;
       /*) path=${line%% (*} name=$(basename "$path") ;;
       *) echo "$rel: cannot read ldd line: $line"; bad=1; continue ;;
