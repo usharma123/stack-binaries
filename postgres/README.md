@@ -1,14 +1,16 @@
 # Relocatable Postgres build
 
 The recipe this repository runs to publish relocatable Postgres trees (Stack's plan: Stack
-issue #69, experiment E4). Only macOS is implemented and tested so far, on arm64. Paths below
-are relative to the repository root.
+issue #69, experiment E4). macOS is implemented and tested on arm64; the Linux recipe
+(`build-linux.sh`) is written and runs only in CI, which has not run it yet. Paths below are
+relative to the repository root.
 
 | File | What it is |
 |---|---|
 | `postgres/versions.env` | Pinned upstream sources with the digests upstream publishes, `SOURCE_DATE_EPOCH`, the ICU rule |
 | `postgres/build-macos.sh` | The launcher: takes the recipe lock, then always `exec env -i <allowlist>` the build body |
 | `postgres/build-macos-body.sh` | The build (refuses to run unless the launcher started it): download, verify, build deps and Postgres, make relocatable, check, pack twice, validate the archive, moved-tree gate, publish |
+| `postgres/build-linux.sh`, `postgres/build-linux-body.sh` | The same for Linux (x86_64, aarch64; glibc): see "Linux x64 / arm64 (glibc)" below |
 | `tools/reprotar.py` | Deterministic packer and archive validator (shared with the Valkey recipe) |
 | `postgres/compat/seed.sql` | Fixture written with the **old** (conda) server: ICU, libc and default collations, text indexes, timestamps, jsonb, lz4 TOAST, extensions |
 | `postgres/compat/crash.sql` | Work committed after a checkpoint, before a kill -9 (crash-recovery case) |
@@ -172,22 +174,41 @@ with the root unavailable. The prefix contains `postgresql`,
 so the layout is flat (`lib/`, `share/`) like conda's, which `pgtemplate::install_snapshot`
 accepts.
 
-## Linux x64 / arm64 (glibc): what differs (not built yet)
+## Linux x64 / arm64 (glibc)
 
-* Build on the oldest glibc to support (for example manylinux_2_28 / AlmaLinux 8) and link
-  against the system glibc only. `pgtemplate` fingerprints the system C library and does not
-  cover a server with its own libc.
-* Use `LDFLAGS=-Wl,-rpath,'$$ORIGIN/../lib' -Wl,--enable-new-dtags` with `--disable-rpath`,
-  and `patchelf --set-rpath '$ORIGIN/../lib'` (`$ORIGIN` for lib/) instead of
-  `install_name_tool`. There is no signing step.
-* Vendor ICU and OpenSSL as `.so` files with their SONAMEs (`libicuuc.so.78`, `libssl.so.3`),
-  and ship or statically link zlib, libxml2, libxslt, libedit/readline and ncurses. Unlike
-  macOS, a minimal image may lack any of them. libstdc++ for ICU should be linked statically
-  (`-static-libstdc++`) or vendored.
-* libc collations: `datcollversion` is the host's glibc version, as it is with conda (conda
-  does not ship glibc either), so a Stack build changes nothing there. `C.UTF-8` records no
-  version.
-* The libpq exit check applies in the same way: keep OpenSSL shared.
+`build-linux.sh` / `build-linux-body.sh` follow the macOS recipe step for step (lock,
+`env -i`, fixed build root `/tmp/stack-binaries/<name>`, pinned and published digests,
+archive validation, moved-tree gate, never-overwrite publication). CI runs them in AlmaLinux 8
+(`ci/linux-build.sh`); they have not run yet. What differs:
+
+* **Oldest glibc.** Built on AlmaLinux 8 (glibc 2.28) with its system GCC 8.5, so the binaries
+  need glibc 2.28 or newer (RHEL/Alma/Rocky 8+, Debian 10+, Ubuntu 20.04+). CI checks that no
+  binary requires a glibc symbol version above 2.28 and runs the tree in AlmaLinux 8.
+  `pgtemplate` fingerprints the system C library; the tree ships no libc of its own.
+* **Only glibc from the system.** Every other library is in the tree or linked statically,
+  since a minimal image may lack any of them and their SONAMEs differ between distributions:
+  * vendored `.so` files in `lib/`, each under its SONAME: ICU (`libicu{data,uc,i18n}.so.78`),
+    OpenSSL (`libssl.so.3`, `libcrypto.so.3`), libxml2 (`libxml2.so.16`), libxslt
+    (`libxslt.so.1`);
+  * static: lz4, zstd, zlib, libuuid (util-linux's, for uuid-ossp), and libstdc++/libgcc
+    inside the ICU libraries (`-static-libstdc++ -static-libgcc`, symbols hidden with
+    `--exclude-libs,ALL`);
+  * the build host has no zlib, libuuid, libxml2 or readline development files, so nothing
+    can link a system copy by accident.
+* **No readline or libedit:** psql has no line editing or history on Linux. A system copy
+  would break relocation (RHEL 8 has `libreadline.so.7`, current distributions `.so.8`), and
+  vendoring libedit would mean also vendoring ncurses and its terminfo search paths.
+* **Relocation:** every ELF file gets a `DT_RUNPATH` relative to `$ORIGIN` (`patchelf
+  --set-rpath`, after `strip --strip-debug`): `$ORIGIN` in `lib/`, `$ORIGIN/../lib` in `bin/`,
+  deeper for pgxs's test programs. No `DT_RPATH`, no signing step. The check fails on any
+  NEEDED entry that is neither glibc's nor resolvable inside the tree, any runpath not relative
+  to `$ORIGIN`, or a vendored library whose SONAME is not its file name. Postgres is linked
+  with `--as-needed`, so programs record only the libraries they use.
+* **libc collations:** `datcollversion` is the host's glibc version, as it is with conda
+  (conda does not ship glibc either), so a Stack build changes nothing there. `C.UTF-8`
+  records no version.
+* **Non-root:** the build refuses to run as root, since initdb and postgres refuse it.
+* The libpq exit check applies in the same way: OpenSSL stays shared.
 
 ## Compatibility check (how it was run)
 
