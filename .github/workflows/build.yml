@@ -110,11 +110,13 @@ jobs:
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
           case "$ATTEMPT" in a) work=/home/builder/work-a ;; b) work=/home/builder/b/other/work-b ;; esac
+          # The recipes fail if the output directory's path appears anywhere in the tree, so the
+          # mount point must not be a string ordinary files contain ("/out" matches "/output").
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/src:ro" \
-            --volume "$out:/out" \
+            --volume "$out:/stack-binaries-output" \
             "$ALMALINUX_IMAGE" \
-            /bin/bash /src/ci/linux-build.sh "$RECIPE" "$(id -u)" "$work" /out "$JOBS"
+            /bin/bash /src/ci/linux-build.sh "$RECIPE" "$(id -u)" "$work" /stack-binaries-output "$JOBS"
 
       - name: Upload the build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
