@@ -105,7 +105,10 @@ smoke_valkey() {
   run() { /usr/bin/env -i HOME="$dir" PATH="$tree/bin:/usr/bin:/bin" LC_ALL=C "$@"; }
   cli() { run valkey-cli -h 127.0.0.1 -p "$port" "$@"; }
   mkdir "$dir/data"
-  run valkey-server --bind 127.0.0.1 --port "$port" --dir "$dir/data" --appendonly yes > "$dir/server.log" 2>&1 &
+  # Started as a command, not through run(): a function in the background is a subshell, and
+  # $! would be that subshell's pid, not the server's.
+  /usr/bin/env -i HOME="$dir" PATH="$tree/bin:/usr/bin:/bin" LC_ALL=C \
+    valkey-server --bind 127.0.0.1 --port "$port" --dir "$dir/data" --appendonly yes > "$dir/server.log" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 100); do
     if [ "$(cli PING 2> /dev/null)" = PONG ]; then ok=1; break; fi
