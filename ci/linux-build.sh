@@ -29,7 +29,8 @@ if [ "$recipe" = postgres ]; then
   # libstdc++-static (PowerTools): ICU links libstdc++ statically. patchelf (EPEL): runpaths.
   # Deliberately absent: zlib-devel, libuuid-devel, libxml2-devel, readline-devel, so nothing
   # can link against a system copy of those.
-  pkgs+=(gcc-c++ perl bzip2 pkgconf-pkg-config)
+  # bison, flex: PostgreSQL 17 tarballs no longer ship the generated parser and scanner.
+  pkgs+=(gcc-c++ perl bzip2 pkgconf-pkg-config bison flex)
 fi
 dnf -y --setopt=install_weak_deps=False install "${pkgs[@]}"
 if [ "$recipe" = postgres ]; then
