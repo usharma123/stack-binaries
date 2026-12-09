@@ -1,0 +1,35 @@
+# Libraries a built tree may load from outside itself: the system libraries each recipe's
+# README documents, and nothing else. ci/check-tree.sh (static) and ci/check-ldd.sh (Linux,
+# run time) fail on any other library that a binary in the tree does not find inside the tree.
+#
+# Columns: recipe, platform glob, library (macOS: install name; Linux: NEEDED SONAME),
+# files allowed to use it (glob on the path relative to the tree top; * = any file).
+
+# --- Postgres, macOS: the SDK's system libraries (postgres/README.md, "Dependency strategy")
+postgres  macos-*  /usr/lib/libSystem.B.dylib   *
+postgres  macos-*  /usr/lib/libz.1.dylib        *
+postgres  macos-*  /usr/lib/libedit.3.dylib     *
+postgres  macos-*  /usr/lib/libxml2.2.dylib     *
+postgres  macos-*  /usr/lib/libxslt.1.dylib     *
+postgres  macos-*  /usr/lib/libc++.1.dylib      *
+
+# --- Postgres, Linux: glibc's own libraries only (everything else is in the tree or static)
+postgres  linux-*  libc.so.6                    *
+postgres  linux-*  libm.so.6                    *
+postgres  linux-*  libdl.so.2                   *
+postgres  linux-*  libpthread.so.0              *
+postgres  linux-*  librt.so.1                   *
+postgres  linux-*  ld-linux-x86-64.so.2         *
+postgres  linux-*  ld-linux-aarch64.so.1        *
+
+# --- Valkey, macOS: libSystem only (valkey/README.md, "Checks the build makes")
+valkey    macos-*  /usr/lib/libSystem.B.dylib   *
+
+# --- Valkey, Linux: glibc's own libraries only
+valkey    linux-*  libc.so.6                    *
+valkey    linux-*  libm.so.6                    *
+valkey    linux-*  libdl.so.2                   *
+valkey    linux-*  libpthread.so.0              *
+valkey    linux-*  librt.so.1                   *
+valkey    linux-*  ld-linux-x86-64.so.2         *
+valkey    linux-*  ld-linux-aarch64.so.1        *

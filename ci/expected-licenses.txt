@@ -1,0 +1,26 @@
+# Licence and notice files every built tarball must contain (paths relative to the tarball's
+# top directory). ci/check-licenses.py fails the workflow if one is missing or empty.
+# THIRD_PARTY.md lists the components these belong to.
+#
+# Columns: recipe, platform glob, path.
+
+postgres  *        share/licenses/postgresql/COPYRIGHT
+postgres  *        share/licenses/icu/LICENSE
+postgres  *        share/licenses/openssl/LICENSE.txt
+postgres  *        share/licenses/lz4/LICENSE
+postgres  *        share/licenses/zstd/LICENSE
+postgres  *        share/licenses/zstd/COPYING
+postgres  linux-*  share/licenses/libxml2/Copyright
+postgres  linux-*  share/licenses/libxslt/Copyright
+postgres  linux-*  share/licenses/zlib/LICENSE
+postgres  linux-*  share/licenses/libuuid/COPYING
+postgres  linux-*  share/licenses/libuuid/COPYING.BSD-3-Clause
+
+valkey    *        share/licenses/valkey/COPYING
+valkey    *        share/licenses/valkey/hiredis-COPYING
+valkey    *        share/licenses/valkey/lua-COPYRIGHT
+valkey    *        share/licenses/valkey/hdr_histogram-COPYING.txt
+valkey    *        share/licenses/valkey/hdr_histogram-LICENSE.txt
+valkey    *        share/licenses/valkey/fpconv-LICENSE.txt
+valkey    *        share/licenses/valkey/linenoise-LICENSE
+valkey    linux-*  share/licenses/valkey/jemalloc-COPYING
