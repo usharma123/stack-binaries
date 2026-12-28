@@ -18,7 +18,7 @@
 #      the body checks it and checks that its environment holds nothing beyond the allowlist.
 set -euo pipefail
 
-LOCK=/tmp/stack-binaries.postgres.lock
+LOCK=/tmp/stack-binaries.postgres-${PG_MAJOR:-17}.lock
 unset CDPATH
 here=$(cd -- "$(dirname -- "$0")" > /dev/null && pwd -P)
 body=$here/build-linux-body.sh
@@ -39,5 +39,5 @@ if [ -L "$LOCK" ] || [ "$(stat -c %u "$LOCK")" != "$(id -u)" ]; then
 fi
 printf '%s\n' "$$" > "$LOCK/launcher"
 
-exec /usr/bin/env -i HOME="${HOME:-/var/empty}" JOBS="${JOBS:-2}" KEEP_BUILD_ROOT="${KEEP_BUILD_ROOT:-0}" \
+exec /usr/bin/env -i HOME="${HOME:-/var/empty}" JOBS="${JOBS:-2}" KEEP_BUILD_ROOT="${KEEP_BUILD_ROOT:-0}" PG_MAJOR="${PG_MAJOR:-17}" \
   /bin/bash "$body" "$LOCK/launcher" "$@"

@@ -30,7 +30,7 @@
 #   GSSAPI, LDAP, NLS, tcl/perl/python PLs   dropped
 set -euo pipefail
 
-LOCK=/private/tmp/stack-binaries.postgres.lock
+LOCK=/private/tmp/stack-binaries.postgres-${PG_MAJOR:-17}.lock
 refuse() { echo "build-macos-body: $* (run build-macos.sh, not this file)" >&2; exit 2; }
 
 # Started by build-macos.sh, and nothing else: its marker (the lock's launcher file, holding
@@ -67,10 +67,11 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # The environment holds exactly the launcher's allowlist (bash itself adds PWD and SHLVL).
 for v in $(compgen -e); do
-  case "$v" in HOME|JOBS|KEEP_BUILD_ROOT|PWD|SHLVL|OLDPWD|_) ;; *) refuse "inherited environment variable $v" ;; esac
+  case "$v" in HOME|JOBS|KEEP_BUILD_ROOT|PG_MAJOR|PWD|SHLVL|OLDPWD|_) ;; *) refuse "inherited environment variable $v" ;; esac
 done
 echo "environment: $(compgen -e | tr '\n' ' ')"
 case "${JOBS:-}" in ''|*[!0-9]*|0*) refuse "JOBS must be a positive integer, not '${JOBS:-}'" ;; esac
+case "${PG_MAJOR:-}" in 16|17|18) ;; *) refuse "PG_MAJOR must be 16, 17 or 18" ;; esac
 case "${KEEP_BUILD_ROOT:-}" in 0|1) ;; *) refuse "KEEP_BUILD_ROOT must be 0 or 1" ;; esac
 # Belt and braces: nothing below may come from the caller's environment.
 unset SDKROOT DEVELOPER_DIR CONFIG_SITE MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS \
@@ -84,6 +85,7 @@ here=$(cd -- "$(dirname -- "$0")" > /dev/null && pwd -P)
 reprotar=$here/../tools/reprotar.py
 # shellcheck source=versions.env
 . "$here/versions.env"
+. "$here/$PG_MAJOR.env"
 # Exported so OpenSSL's build information ("built on: ...") carries the pinned date, not the
 # clock: with it, two builds of this script give byte-identical tarballs.
 export SOURCE_DATE_EPOCH

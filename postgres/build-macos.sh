@@ -17,7 +17,7 @@
 #      the body checks it and checks that its environment holds nothing beyond the allowlist.
 set -euo pipefail
 
-LOCK=/private/tmp/stack-binaries.postgres.lock
+LOCK=/private/tmp/stack-binaries.postgres-${PG_MAJOR:-17}.lock
 # Where the body is, settled before the lock is taken: CDPATH unset (with it, `cd` prints the
 # directory and `here` would capture two lines), cd's output discarded, and the result
 # checked to be one line naming a directory that holds the body.
@@ -41,5 +41,5 @@ if [ -L "$LOCK" ] || [ "$(stat -f %u "$LOCK")" != "$(id -u)" ]; then
 fi
 printf '%s\n' "$$" > "$LOCK/launcher"
 
-exec /usr/bin/env -i HOME="${HOME:-/var/empty}" JOBS="${JOBS:-2}" KEEP_BUILD_ROOT="${KEEP_BUILD_ROOT:-0}" \
+exec /usr/bin/env -i HOME="${HOME:-/var/empty}" JOBS="${JOBS:-2}" KEEP_BUILD_ROOT="${KEEP_BUILD_ROOT:-0}" PG_MAJOR="${PG_MAJOR:-17}" \
   /bin/bash "$body" "$LOCK/launcher" "$@"
