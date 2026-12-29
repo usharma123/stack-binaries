@@ -3,13 +3,13 @@
 # which runs only on a manually dispatched run on main, after every build, reproducibility
 # check and smoke test of that run passed.
 #
-#   publish.sh <assets dir> <postgres|valkey|both>
+#   publish.sh <assets dir>
 #
 # Environment: GH_TOKEN (contents: write), REPO (owner/name), GITHUB_SHA (the commit built).
-# <assets dir> is the manifest job's output: one directory per tag (postgres-<ver>,
-# valkey-<ver>) holding the tarballs, their .sha256 siblings and <tag>-manifest.json.
+# <assets dir> is the manifest job's output: one directory per tag (postgres-<ver>[-<revision>],
+# valkey-<ver>), each a release of its own, holding the tarballs, their .sha256 siblings and <tag>-manifest.json.
 #
-# Releases are immutable. For each selected tag this script:
+# Releases are immutable. For each tag this script:
 #   1. checks every file against the manifest (name, SHA-256, size; nothing extra or missing);
 #   2. refuses to continue if the tag exists or any release (draft included) uses it;
 #   3. creates a draft release targeting GITHUB_SHA with all files, never replacing an asset;
@@ -18,26 +18,18 @@
 #   5. checks the tag now points at GITHUB_SHA and downloads every asset from its public URL
 #      to compare its SHA-256 with the manifest.
 set -euo pipefail
-[ $# -eq 2 ] || { echo "usage: $0 <assets dir> <postgres|valkey|both>" >&2; exit 2; }
-assets=$1 selection=$2
+[ $# -eq 1 ] || { echo "usage: $0 <assets dir>" >&2; exit 2; }
+assets=$1
 : "${GH_TOKEN:?}" "${REPO:?}" "${GITHUB_SHA:?}"
 fail() { echo "::error::publish: $*" >&2; exit 1; }
 
-case "$selection" in
-  postgres) prefixes=(postgres) ;;
-  valkey) prefixes=(valkey) ;;
-  both) prefixes=(postgres valkey) ;;
-  *) fail "unknown selection '$selection'" ;;
-esac
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "GITHUB_SHA is not a commit"
 
 tags=()
-for p in "${prefixes[@]}"; do
-  found=()
-  for d in "$assets/$p"-*/; do [ -d "$d" ] && found+=("$(basename "$d")"); done
-  [ ${#found[@]} = 1 ] || fail "expected one $p-<version> directory in $assets, found ${#found[@]}"
-  [[ "${found[0]}" =~ ^(postgres|valkey)-[0-9][0-9A-Za-z.]*$ ]] || fail "bad tag ${found[0]}"
-  tags+=("${found[0]}")
+for d in "$assets"/*/; do
+  tag=$(basename "$d")
+  [[ "$tag" =~ ^(postgres|valkey)-[0-9][0-9A-Za-z.]*(-[1-9][0-9]*)?$ ]] || fail "bad tag $tag"
+  tags+=("$tag")
 done
 
 # verify_files <tag>: the directory holds exactly the manifest's files, each matching.

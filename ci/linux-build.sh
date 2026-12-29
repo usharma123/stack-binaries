@@ -5,13 +5,13 @@
 # launcher as that user. Nothing else from the runner reaches the build: the launcher starts
 # the build body under `env -i`.
 #
-#   linux-build.sh <postgres|valkey> <uid> <work dir> <out dir> <jobs>
+#   linux-build.sh <postgres-<major>|valkey> <uid> <work dir> <out dir> <jobs>
 #
 # <out dir> is the bind-mounted output directory; it receives the tarball, its .sha256 and
 # toolchain.txt (every installed package, the compiler and the glibc version).
 set -euo pipefail
-[ $# -eq 5 ] || { echo "usage: $0 <postgres|valkey> <uid> <work dir> <out dir> <jobs>" >&2; exit 2; }
-recipe=$1 uid=$2 work=$3 out=$4 jobs=$5
+[ $# -eq 5 ] || { echo "usage: $0 <postgres-<major>|valkey> <uid> <work dir> <out dir> <jobs>" >&2; exit 2; }
+recipe=${1%%-*} major=${1#*-} uid=$2 work=$3 out=$4 jobs=$5
 src=$(cd -- "$(dirname -- "$0")/.." > /dev/null && pwd -P)
 
 case "$recipe" in
@@ -29,7 +29,7 @@ if [ "$recipe" = postgres ]; then
   # libstdc++-static (PowerTools): ICU links libstdc++ statically. patchelf (EPEL): runpaths.
   # Deliberately absent: zlib-devel, libuuid-devel, libxml2-devel, readline-devel, so nothing
   # can link against a system copy of those.
-  # bison, flex: PostgreSQL 17 tarballs no longer ship the generated parser and scanner.
+  # bison, flex: PostgreSQL tarballs from 17 on do not ship the generated parser and scanner.
   pkgs+=(gcc-c++ perl bzip2 pkgconf-pkg-config bison flex)
 fi
 dnf -y --setopt=install_weak_deps=False install "${pkgs[@]}"
@@ -56,5 +56,5 @@ useradd --create-home --uid "$uid" builder
 # The work directory's parent must exist and belong to the builder (the recipe creates the
 # directory itself and requires it to be empty).
 runuser -u builder -- mkdir -p "$(dirname "$work")"
-exec runuser -u builder -- /usr/bin/env -i HOME=/home/builder JOBS="$jobs" \
+exec runuser -u builder -- /usr/bin/env -i HOME=/home/builder JOBS="$jobs" PG_MAJOR="$major" \
   /bin/bash "$launcher" "$work" "$out"

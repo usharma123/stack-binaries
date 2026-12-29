@@ -4,15 +4,16 @@
     manifest.py <input dir> <output dir> <repository> <commit> <run url>
 
 <input dir> holds the downloaded build artifacts (searched recursively for *.tar.gz, each
-with its .sha256 sibling). For each tool it writes <output dir>/<tag>/ containing
+with its .sha256 sibling). For each release it writes <output dir>/<tag>/ containing
 
     <prefix>-<version>-<platform>.tar.gz           for macos-arm64, linux-x64, linux-arm64
     <prefix>-<version>-<platform>.tar.gz.sha256    "<64 hex>  <tarball name>\\n"
     <tag>-manifest.json                            every other file's name, sha256, size, URL
 
-where the tag is postgres-<version> or valkey-<version> and the prefix postgresql or valkey.
-Fails unless each tool has exactly one version and exactly one tarball per platform, and
-every .sha256 sibling matches its tarball.
+where the tag is postgres-<version> or valkey-<version>, the prefix postgresql or valkey, and a
+PostgreSQL version may end in a revision (18.7-1).
+Fails unless each release has exactly one tarball per platform, and every .sha256 sibling
+matches its tarball.
 """
 import hashlib
 import json
@@ -23,7 +24,7 @@ import sys
 
 TOOLS = {"postgresql": "postgres", "valkey": "valkey"}  # asset prefix -> tag prefix
 PLATFORMS = ("macos-arm64", "linux-x64", "linux-arm64")
-NAME = re.compile(r"(postgresql|valkey)-(\d[0-9A-Za-z.]*)-(macos-arm64|linux-x64|linux-arm64)\.tar\.gz")
+NAME = re.compile(r"(postgresql|valkey)-(\d[0-9A-Za-z.]*(?:-[1-9]\d*)?)-(macos-arm64|linux-x64|linux-arm64)\.tar\.gz")
 
 
 def sha256(path):
@@ -52,26 +53,24 @@ def main(argv):
             if not m:
                 continue
             prefix, version, platform = m.groups()
-            key = (prefix, platform)
+            key = (prefix, version, platform)
             if key in found:
-                die(f"two tarballs for {prefix} {platform}: {found[key][1]} and {os.path.join(dirpath, f)}")
-            found[key] = (version, os.path.join(dirpath, f))
+                die(f"two tarballs for {prefix} {version} {platform}: {found[key]} and {os.path.join(dirpath, f)}")
+            found[key] = os.path.join(dirpath, f)
     if os.path.exists(dst):
         die(f"{dst} already exists")
-    for prefix, tag_prefix in TOOLS.items():
-        versions = {found[(prefix, p)][0] for p in PLATFORMS if (prefix, p) in found}
-        missing = [p for p in PLATFORMS if (prefix, p) not in found]
+    if not found:
+        die(f"no tarball in {src}")
+    for prefix, version in sorted({key[:2] for key in found}):
+        missing = [p for p in PLATFORMS if (prefix, version, p) not in found]
         if missing:
-            die(f"{prefix}: no tarball for {', '.join(missing)}")
-        if len(versions) != 1:
-            die(f"{prefix}: several versions {sorted(versions)}")
-        version = versions.pop()
-        tag = f"{tag_prefix}-{version}"
+            die(f"{prefix} {version}: no tarball for {', '.join(missing)}")
+        tag = f"{TOOLS[prefix]}-{version}"
         out = os.path.join(dst, tag)
         os.makedirs(out)
         assets = []
         for platform in PLATFORMS:
-            path = found[(prefix, platform)][1]
+            path = found[(prefix, version, platform)]
             name = os.path.basename(path)
             digest = sha256(path)
             with open(path + ".sha256", "rb") as fh:
@@ -90,7 +89,7 @@ def main(argv):
         manifest = {
             "schema": 1,
             "tag": tag,
-            "tool": tag_prefix,
+            "tool": TOOLS[prefix],
             "version": version,
             "repository": repository,
             "commit": commit,
