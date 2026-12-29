@@ -70,7 +70,7 @@ for v in $(compgen -e); do
 done
 echo "environment: $(compgen -e | tr '\n' ' ')"
 case "${JOBS:-}" in ''|*[!0-9]*|0*) refuse "JOBS must be a positive integer, not '${JOBS:-}'" ;; esac
-case "${PG_MAJOR:-}" in 16|17|18) ;; *) refuse "PG_MAJOR must be 16, 17 or 18" ;; esac
+case "${PG_MAJOR:-}" in ''|*[!0-9]*) refuse "PG_MAJOR must be a PostgreSQL major, not '${PG_MAJOR:-}'" ;; esac
 case "${KEEP_BUILD_ROOT:-}" in 0|1) ;; *) refuse "KEEP_BUILD_ROOT must be 0 or 1" ;; esac
 # Belt and braces: nothing below may come from the caller's environment.
 unset CONFIG_SITE MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS \
@@ -84,6 +84,7 @@ here=$(cd -- "$(dirname -- "$0")" > /dev/null && pwd -P)
 reprotar=$here/../tools/reprotar.py
 # shellcheck source=versions.env
 . "$here/versions.env"
+[ -f "$here/$PG_MAJOR.env" ] || refuse "no recipe for PostgreSQL $PG_MAJOR"
 . "$here/$PG_MAJOR.env"
 # Exported so OpenSSL's build information ("built on: ...") carries the pinned date.
 export SOURCE_DATE_EPOCH
@@ -106,7 +107,8 @@ case "$(uname -m)" in
   aarch64) ARCH=arm64; OSSL_TARGET=linux-aarch64 ;;
   *) fail "unsupported arch $(uname -m)" ;;
 esac
-NAME=postgresql-$PG_VERSION-linux-$ARCH
+PG_RELEASE=$PG_VERSION${PG_REVISION:+-$PG_REVISION}
+NAME=postgresql-$PG_RELEASE-linux-$ARCH
 for f in "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256"; do
   if [ -e "$f" ] || [ -L "$f" ]; then
     fail "the output $f already exists; outputs are never overwritten: remove it by hand (rm -f $f) or use another output directory"
@@ -127,9 +129,7 @@ MAKE="nice -n 10 make -j$JOBS"
 # Fixed build root (see build-macos-body.sh).
 BUILD_PARENT=/tmp/stack-binaries
 ROOT=$BUILD_PARENT/$NAME
-if [ ! -d "$BUILD_PARENT" ]; then
-  mkdir -m 0700 "$BUILD_PARENT"
-fi
+mkdir -m 0700 "$BUILD_PARENT" 2>/dev/null || [ -d "$BUILD_PARENT" ] || fail "cannot create $BUILD_PARENT"
 [ ! -L "$BUILD_PARENT" ] && [ "$(stat -c %u "$BUILD_PARENT")" = "$(id -u)" ] \
   || fail "$BUILD_PARENT is not a directory owned by this user"
 case "$(stat -c %A "$BUILD_PARENT")" in d????-??-?) ;; *) fail "$BUILD_PARENT is writable by others" ;; esac
@@ -402,7 +402,7 @@ done
 
 configure_line=$("$STAGE/bin/pg_config" --configure)
 cat > "$STAGE/BUILD-INFO.txt" <<EOF
-postgresql $PG_VERSION built by postgres/build-linux.sh
+postgresql $PG_RELEASE built by postgres/build-linux.sh
 platform linux-$ARCH, glibc $GLIBC_VERSION (the oldest it runs on), $GCC_VERSION, $PATCHELF_VERSION
 build root $ROOT (compiled-in anchor only; the tree locates itself at run time)
 source $PG_URL sha256 $PG_SHA256

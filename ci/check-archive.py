@@ -34,7 +34,7 @@ def main(argv):
         sys.exit(f"check-archive: unknown recipe {recipe!r} or platform {platform!r}")
     prefix = PREFIX[recipe]
     name = os.path.basename(path)
-    m = re.fullmatch(rf"{prefix}-(\d[0-9A-Za-z.]*)-{re.escape(platform)}\.tar\.gz", name)
+    m = re.fullmatch(rf"{prefix}-(\d[0-9A-Za-z.]*(-[1-9]\d*)?)-{re.escape(platform)}\.tar\.gz", name)
     if not m:
         problems.append(f"file name {name!r} is not {prefix}-<version>-{platform}.tar.gz")
     top = name[: -len(".tar.gz")]

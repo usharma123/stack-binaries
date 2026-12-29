@@ -77,7 +77,7 @@ smoke_postgres() {
   out=$(sql -c 'SELECT 40 + 2') || fail "the query failed"
   [ "$out" = 42 ] || fail "SELECT 40 + 2 returned '$out'"
   out=$(sql -c 'SHOW server_version') || fail "SHOW server_version failed"
-  [ "$out" = "$version" ] || fail "the server reports version '$out', the tarball is $version"
+  [ "$out" = "${version%%-*}" ] || fail "the server reports version '$out', the tarball is $version"
   sql -q > "$dir/extensions.out" <<SQL || fail "the extension checks failed (see above)"
 CREATE EXTENSION pgcrypto;
 CREATE EXTENSION "uuid-ossp";
