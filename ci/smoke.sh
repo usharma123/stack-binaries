@@ -3,7 +3,7 @@
 # the tree to another name (as Stack's installer strips the top directory), optionally run
 # the library checks, then start the service from the tree and exercise it.
 #
-#   smoke.sh <postgres|valkey> <platform> <tarball> <checks>
+#   smoke.sh <tag> <platform> <dir with the tarball> <checks>
 #
 # <checks> is a comma-separated list of: tree (ci/check-tree.sh, needs readelf or otool),
 # ldd (ci/check-ldd.sh, Linux), none. Only bash, tar, gzip and coreutils are needed beyond
@@ -16,21 +16,14 @@
 # Valkey: start valkey-server, PING (by both valkey-cli and the redis-cli link), SET/GET a
 # UTF-8 value, the reported version, then SIGTERM (Stack's stop signal) and a clean exit.
 set -euo pipefail
-[ $# -eq 4 ] || { echo "usage: $0 <postgres|valkey> <platform> <tarball> <checks>" >&2; exit 2; }
-recipe=$1 platform=$2 tarball=$3 checks=$4
+[ $# -eq 4 ] || { echo "usage: $0 <tag> <platform> <dir with the tarball> <checks>" >&2; exit 2; }
+tag=$1 platform=$2 checks=$4
+recipe=${tag%%-*} version=${tag#*-} base=${tag/#postgres-/postgresql-}-$platform.tar.gz
+release=${version%%-*} tarball=$3/$base
 here=$(cd -- "$(dirname -- "$0")" > /dev/null && pwd -P)
 fail() { echo "smoke: $*" >&2; exit 1; }
 
-base=$(basename "$tarball")
-case "$recipe" in
-  postgres) prefix=postgresql ;;
-  valkey) prefix=valkey ;;
-  *) fail "unknown recipe $recipe" ;;
-esac
-version=${base#"$prefix"-}
-version=${version%-"$platform".tar.gz}
-case "$base" in "$prefix-$version-$platform.tar.gz") ;; *) fail "unexpected tarball name $base" ;; esac
-
+[ -f "$tarball" ] || fail "no $base in $3"
 dir=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX")
 server_pid=
 cleanup() {
@@ -77,7 +70,7 @@ smoke_postgres() {
   out=$(sql -c 'SELECT 40 + 2') || fail "the query failed"
   [ "$out" = 42 ] || fail "SELECT 40 + 2 returned '$out'"
   out=$(sql -c 'SHOW server_version') || fail "SHOW server_version failed"
-  [ "$out" = "${version%%-*}" ] || fail "the server reports version '$out', the tarball is $version"
+  [ "$out" = "$release" ] || fail "the server reports version '$out', the tarball is $version"
   sql -q > "$dir/extensions.out" <<SQL || fail "the extension checks failed (see above)"
 CREATE EXTENSION pgcrypto;
 CREATE EXTENSION "uuid-ossp";
@@ -87,6 +80,7 @@ INSERT INTO items SELECT n, ARRAY[n, n % 7, 1]::vector FROM generate_series(1, 5
 CREATE INDEX hnsw ON items USING hnsw (v vector_l2_ops);
 CREATE INDEX ivfflat ON items USING ivfflat (v vector_cosine_ops) WITH (lists = 5);
 SET enable_seqscan = off;
+SET ivfflat.probes = 5;
 DO \$\$ BEGIN
   IF encode(digest('abc', 'sha256'), 'hex') <> 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN
     RAISE EXCEPTION 'pgcrypto digest is wrong'; END IF;
@@ -98,9 +92,12 @@ DO \$\$ BEGIN
     RAISE EXCEPTION 'XPath over xml failed'; END IF;
 END \$\$;
 SELECT id FROM items ORDER BY v <-> '[250,5,1]' LIMIT 1;
+SELECT id FROM items ORDER BY v <=> '[250,5,1]' LIMIT 1;
 SELECT extname FROM pg_extension WHERE extname IN ('pgcrypto', 'uuid-ossp', 'vector') ORDER BY 1;
 SQL
-  [ "$(cat "$dir/extensions.out")" = "$(printf '250\npgcrypto\nuuid-ossp\nvector')" ] || fail "unexpected extension results: $(cat "$dir/extensions.out")"
+  [ "$(cat "$dir/extensions.out")" = "$(printf '250\n250\npgcrypto\nuuid-ossp\nvector')" ] || fail "unexpected extension results: $(cat "$dir/extensions.out")"
+  out=$(sql -c "SET enable_seqscan = off; EXPLAIN SELECT id FROM items ORDER BY v <-> '[250,5,1]' LIMIT 1; EXPLAIN SELECT id FROM items ORDER BY v <=> '[250,5,1]' LIMIT 1")
+  [[ "$out" == *"Index Scan using hnsw"*"Index Scan using ivfflat"* ]] || fail "the vector queries do not use the two indexes: $out"
   run pg_ctl -D "$dir/data" -m fast -w -t 60 stop > "$dir/pg_ctl-stop.log" 2>&1 || fail "pg_ctl stop failed"
   server_pid=
   grep -q "database system is shut down" "$dir/server.log" || fail "the server did not shut down cleanly"
@@ -129,7 +126,7 @@ smoke_valkey() {
   out=$(cli GET smoke:key)
   [ "$out" = 'héllo wörld' ] || fail "GET returned '$out'"
   out=$(cli INFO server)
-  grep -q "^valkey_version:${version}" <<< "$out" || fail "INFO server does not report Valkey $version"
+  grep -Fxq "valkey_version:$release" <<< "${out//$'\r'/}" || fail "INFO server does not report Valkey $version"
   kill -TERM "$server_pid"
   set +e; wait "$server_pid"; status=$?; set -e
   server_pid=

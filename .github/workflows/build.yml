@@ -50,6 +50,7 @@ jobs:
       contents: read
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
+      tags: ${{ steps.plan.outputs.tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,9 +63,10 @@ jobs:
           TARGETS: ${{ github.event_name == 'pull_request' && 'changed' || inputs.targets }}
         run: |
           # shellcheck disable=SC2086  # a list of names
-          targets=$(ci/plan.sh $TARGETS)
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "Targets: \`$targets\`" >> "$GITHUB_STEP_SUMMARY"
+          tags=$(ci/plan.sh $TARGETS)
+          targets=$(jq -c keys <<< "$tags")
+          printf 'tags=%s\ntargets=%s\n' "$tags" "$targets" >> "$GITHUB_OUTPUT"
+          echo "Releases: \`$tags\`" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build ${{ matrix.target }} ${{ matrix.platform }} (${{ matrix.attempt }})
@@ -183,9 +185,9 @@ jobs:
           path: ${{ runner.temp }}/b
       - name: Compare the two builds and check the archive
         env:
-          TARGET: ${{ matrix.target }}
+          TAG: ${{ fromJSON(needs.plan.outputs.tags)[matrix.target] }}
           PLATFORM: ${{ matrix.platform }}
-        run: ci/compare.sh "$RUNNER_TEMP/a" "$RUNNER_TEMP/b" "${TARGET%%-*}" "$PLATFORM"
+        run: ci/compare.sh "$RUNNER_TEMP/a" "$RUNNER_TEMP/b" "$TAG" "$PLATFORM"
 
   smoke:
     name: smoke ${{ matrix.target }} ${{ matrix.system }}
@@ -241,17 +243,17 @@ jobs:
       - name: Smoke test on the runner
         if: ${{ !matrix.el8 }}
         env:
-          TARGET: ${{ matrix.target }}
+          TAG: ${{ fromJSON(needs.plan.outputs.tags)[matrix.target] }}
           PLATFORM: ${{ matrix.platform }}
           CHECKS: ${{ matrix.checks }}
         run: |
           . postgres/versions.env
           export EXPECTED_ICU_COLLATOR="$ICU_COLLATOR_VERSION"
-          ci/smoke.sh "${TARGET%%-*}" "$PLATFORM" "$(ls "$RUNNER_TEMP"/in/*.tar.gz)" "$CHECKS"
+          ci/smoke.sh "$TAG" "$PLATFORM" "$RUNNER_TEMP/in" "$CHECKS"
       - name: Smoke test in AlmaLinux 8
         if: ${{ matrix.el8 }}
         env:
-          TARGET: ${{ matrix.target }}
+          TAG: ${{ fromJSON(needs.plan.outputs.tags)[matrix.target] }}
           PLATFORM: ${{ matrix.platform }}
           CHECKS: ${{ matrix.checks }}
         run: |
@@ -260,7 +262,6 @@ jobs:
           # one as non-root, so the files are supplied.
           printf 'root:x:0:0:root:/root:/bin/bash\nsmoke:x:%s:%s:smoke:/tmp:/bin/bash\n' "$(id -u)" "$(id -g)" > "$RUNNER_TEMP/passwd"
           printf 'root:x:0:\nsmoke:x:%s:\n' "$(id -g)" > "$RUNNER_TEMP/group"
-          tarball=$(basename "$(ls "$RUNNER_TEMP"/in/*.tar.gz)")
           docker run --rm --network none --user "$(id -u):$(id -g)" \
             --env HOME=/tmp --env EXPECTED_ICU_COLLATOR="$ICU_COLLATOR_VERSION" \
             --volume "$GITHUB_WORKSPACE/ci:/ci:ro" \
@@ -268,11 +269,11 @@ jobs:
             --volume "$RUNNER_TEMP/passwd:/etc/passwd:ro" \
             --volume "$RUNNER_TEMP/group:/etc/group:ro" \
             "$ALMALINUX_IMAGE" \
-            /bin/bash /ci/smoke.sh "${TARGET%%-*}" "$PLATFORM" "/in/$tarball" "$CHECKS"
+            /bin/bash /ci/smoke.sh "$TAG" "$PLATFORM" /in "$CHECKS"
 
   manifest:
     name: manifest
-    needs: [compare, smoke]
+    needs: [plan, compare, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -289,8 +290,10 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TAGS: ${{ join(fromJSON(needs.plan.outputs.tags).*, ' ') }}
         run: |
-          python3 -I ci/manifest.py "$RUNNER_TEMP/builds" "$RUNNER_TEMP/release" "$REPO" "$GITHUB_SHA" "$RUN_URL"
+          # shellcheck disable=SC2086  # a list of names
+          python3 -I ci/manifest.py "$RUNNER_TEMP/builds" "$RUNNER_TEMP/release" "$REPO" "$GITHUB_SHA" "$RUN_URL" $TAGS
           { echo '```'; cat "$RUNNER_TEMP"/release/*/*-manifest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the release assets and manifests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -304,7 +307,7 @@ jobs:
     name: release
     # Never on push or pull_request: only a manual dispatch on main with an explicit choice,
     # and only when every build, comparison, smoke test and the manifest succeeded.
-    needs: [build, compare, smoke, manifest]
+    needs: [plan, build, compare, smoke, manifest]
     if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -326,4 +329,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: ci/publish.sh "$RUNNER_TEMP/release"
+          TAGS: ${{ join(fromJSON(needs.plan.outputs.tags).*, ' ') }}
+        run: |
+          # shellcheck disable=SC2086  # a list of names
+          ci/publish.sh "$RUNNER_TEMP/release" $TAGS

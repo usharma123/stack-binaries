@@ -1,6 +1,7 @@
 #!/bin/bash
-# Print what a run of the workflow builds, as a JSON list of targets: postgres-<major>, one for
-# each postgres/<major>.env, and valkey.
+# Print what a run of the workflow builds, as a JSON object from target to release tag, such as
+# {"postgres-18":"postgres-18.7-1"}. The targets are postgres-<major>, one for each
+# postgres/<major>.env, and valkey. Every later stage takes its file names from these tags.
 #
 #   plan.sh all
 #   plan.sh unpublished          every target whose release tag does not exist yet
@@ -16,29 +17,33 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.." > /dev/null
 fail() { echo "::error::plan: $*" >&2; exit 1; }
 
-# tag <target>: the tag its release gets.
-tag() {
-  if [ "$1" = valkey ]; then sed -n 's/^VALKEY_VERSION=/valkey-/p' valkey/build-body.sh; return; fi
-  sed -n 's/^PG_VERSION=/postgres-/p; s/^PG_REVISION=\(..*\)/-\1/p' "postgres/${1#postgres-}.env" | tr -d '\n'
-}
-
-all=() postgres=()
-for env in postgres/[0-9]*.env; do
-  major=$(basename "$env" .env)
-  case "$(tag "postgres-$major")" in
-    postgres-"$major".*-[1-9]* | postgres-17.*) postgres+=("postgres-$major") ;;
-    *) fail "$env needs a PG_REVISION of 1 or more" ;;
+# tag <target>: the tag of its release, from the values the recipe itself reads.
+tag() (
+  PG_VERSION='' PG_REVISION='' VALKEY_VERSION='' VALKEY_REVISION=''
+  # shellcheck disable=SC1090,SC1091
+  case "$1" in
+    valkey) . valkey/version.env; echo "valkey-$VALKEY_VERSION${VALKEY_REVISION:+-$VALKEY_REVISION}" ;;
+    *) . "postgres/${1#postgres-}.env"; echo "postgres-$PG_VERSION${PG_REVISION:+-$PG_REVISION}" ;;
   esac
+)
+
+postgres=()
+for env in postgres/[0-9]*.env; do
+  major=$(basename "$env" .env) revision='-[1-9][0-9]*'
+  [ "$major" != 17 ] || revision="($revision)?"
+  [[ "$(tag "postgres-$major")" =~ ^postgres-$major\.[0-9]+$revision$ ]] || fail "$env gives the tag '$(tag "postgres-$major")'; it needs PG_VERSION=$major.<minor> and a PG_REVISION of 1 or more"
+  postgres+=("postgres-$major")
 done
+[[ "$(tag valkey)" =~ ^valkey-[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$ ]] || fail "valkey/version.env gives the tag '$(tag valkey)'"
 all=("${postgres[@]}" valkey)
 
 chosen=()
 case "$1" in
   all) chosen=("${all[@]}") ;;
   unpublished)
-    published=$(git ls-remote --tags "https://github.com/${REPO:?}.git")
+    published=$(git ls-remote --tags "https://github.com/${REPO:?}.git" | cut -f2)
     for t in "${all[@]}"; do
-      grep -q "refs/tags/$(tag "$t")\$" <<< "$published" || chosen+=("$t")
+      grep -Fxq "refs/tags/$(tag "$t")" <<< "$published" || chosen+=("$t")
     done ;;
   changed)
     files=$(git diff --name-only HEAD^1 HEAD)
@@ -56,6 +61,6 @@ case "$1" in
       case " ${all[*]} " in *" $t "*) chosen+=("$t") ;; *) fail "unknown target '$t' (known: ${all[*]})" ;; esac
     done ;;
 esac
-list=$(printf '%s\n' ${chosen[@]+"${chosen[@]}"} | jq -Rnc '[inputs | select(. != "")] | unique')
-for t in $(jq -r '.[]' <<< "$list"); do echo "plan: $t -> $(tag "$t")" >&2; done
-echo "$list"
+for t in $(printf '%s\n' ${chosen[@]+"${chosen[@]}"} | sort -u); do
+  echo "$t $(tag "$t")"
+done | tee /dev/stderr | jq -Rnc '[inputs | split(" ") | {(.[0]): .[1]}] | add // {}'
