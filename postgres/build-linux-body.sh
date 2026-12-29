@@ -150,7 +150,7 @@ curl_https() { curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "
 
 # fetch <url> <algo 256|512> <pinned digest> <published-digest url>: download to a temporary
 # name, check the pinned digest and the digest upstream publishes now, then rename. An empty
-# published-digest URL (zlib, which publishes none; see versions.env) checks the pin only.
+# published-digest URL (zlib and pgvector, which publish none; see versions.env) checks the pin only.
 fetch() {
   local url=$1 algo=$2 want=$3 sums_url=$4 base file got sums published
   base=$(basename "$url")
@@ -188,6 +188,7 @@ fetch "$ICU_URL" 512 "$ICU_SHA512" "$ICU_SHA512_URL"
 fetch "$OPENSSL_URL" 256 "$OPENSSL_SHA256" "$OPENSSL_SHA256_URL"
 fetch "$LZ4_URL" 256 "$LZ4_SHA256" "$LZ4_SHA256_URL"
 fetch "$ZSTD_URL" 256 "$ZSTD_SHA256" "$ZSTD_SHA256_URL"
+fetch "$PGVECTOR_URL" 256 "$PGVECTOR_SHA256" ""
 fetch "$LIBXML2_URL" 256 "$LIBXML2_SHA256" "$LIBXML2_SHA256_URL"
 fetch "$LIBXSLT_URL" 256 "$LIBXSLT_SHA256" "$LIBXSLT_SHA256_URL"
 fetch "$ZLIB_URL" 256 "$ZLIB_SHA256" "$ZLIB_SHA256_URL"
@@ -286,6 +287,12 @@ unpack "$DL/$(basename "$PG_URL")" postgres
 LD_LIBRARY_PATH=$DEPS/lib $MAKE -C "$SRC/postgres" world-bin
 LD_LIBRARY_PATH=$DEPS/lib make -C "$SRC/postgres" install-world-bin
 
+log "pgvector $PGVECTOR_VERSION"
+unpack "$DL/$(basename "$PGVECTOR_URL")" pgvector
+# OPTFLAGS is empty so that no option can name the build machine's own processor.
+LD_LIBRARY_PATH=$DEPS/lib $MAKE -C "$SRC/pgvector" OPTFLAGS= PG_CONFIG="$STAGE/bin/pg_config"
+LD_LIBRARY_PATH=$DEPS/lib make -C "$SRC/pgvector" install OPTFLAGS= PG_CONFIG="$STAGE/bin/pg_config"
+
 log "making the tree relocatable"
 # Each vendored library is copied (its content, not a link) under its SONAME, the name the
 # loader looks for.
@@ -300,15 +307,16 @@ done
 rm -rf "$STAGE"/lib/*.a "$STAGE/lib/pkgconfig"
 
 # Licence notices of PostgreSQL and of every dependency shipped in or linked into the tree.
-LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause"
+LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause"
 lic=$STAGE/share/licenses
-mkdir -p "$lic/postgresql" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
+mkdir -p "$lic/postgresql" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
 cp "$SRC/postgres/COPYRIGHT" "$lic/postgresql/COPYRIGHT"
 cp "$SRC/icu/LICENSE" "$lic/icu/LICENSE"
 cp "$SRC/openssl/LICENSE.txt" "$lic/openssl/LICENSE.txt"
 cp "$SRC/lz4/lib/LICENSE" "$lic/lz4/LICENSE"          # the library's (BSD-2-Clause)
 cp "$SRC/zstd/LICENSE" "$lic/zstd/LICENSE"            # BSD-3-Clause ...
 cp "$SRC/zstd/COPYING" "$lic/zstd/COPYING"            # ... or GPLv2, at the user's choice
+cp "$SRC/pgvector/LICENSE" "$lic/pgvector/LICENSE"
 cp "$SRC/libxml2/Copyright" "$lic/libxml2/Copyright"  # MIT
 cp "$SRC/libxslt/Copyright" "$lic/libxslt/Copyright"  # MIT (libxslt and libexslt)
 cp "$SRC/zlib/LICENSE" "$lic/zlib/LICENSE"            # zlib licence
@@ -398,6 +406,7 @@ postgresql $PG_VERSION built by postgres/build-linux.sh
 platform linux-$ARCH, glibc $GLIBC_VERSION (the oldest it runs on), $GCC_VERSION, $PATCHELF_VERSION
 build root $ROOT (compiled-in anchor only; the tree locates itself at run time)
 source $PG_URL sha256 $PG_SHA256
+pgvector $PGVECTOR_VERSION, source $PGVECTOR_URL sha256 $PGVECTOR_SHA256
 icu $ICU_VERSION (vendored, collator $ICU_COLLATOR_VERSION, static libstdc++), openssl $OPENSSL_VERSION (vendored), libxml2 $LIBXML2_VERSION (vendored), libxslt $LIBXSLT_VERSION (vendored), lz4 $LZ4_VERSION (static), zstd $ZSTD_VERSION (static), zlib $ZLIB_VERSION (static), libuuid from util-linux $UTIL_LINUX_VERSION (static)
 system: glibc only; no readline
 configure: $configure_line
@@ -457,9 +466,11 @@ gate_ready || fail "the server was not ready in 30 s"
 run psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres <<SQL
 CREATE EXTENSION pgcrypto;      -- vendored OpenSSL
 CREATE EXTENSION "uuid-ossp";   -- the static libuuid
+CREATE EXTENSION vector;
 DO \$\$ BEGIN
   IF encode(digest('abc', 'sha256'), 'hex') <> 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN
     RAISE EXCEPTION 'pgcrypto digest is wrong'; END IF;
+  IF '[1,2,3]'::vector <-> '[1,2,5]' <> 2 THEN RAISE EXCEPTION 'pgvector distance is wrong'; END IF;
   IF uuid_generate_v4() IS NULL THEN RAISE EXCEPTION 'uuid-ossp failed'; END IF;
   PERFORM set_config('TimeZone', 'America/New_York', false);
   IF (timestamptz '2026-07-01 12:00:00+00')::text <> '2026-07-01 08:00:00-04' THEN
@@ -481,7 +492,7 @@ mv "$ROOT.unavailable" "$ROOT"
 chmod -R u+w "$GATE"
 rm -rf "$GATE"
 gate_created=0
-echo "gate passed: initdb, pgcrypto + uuid-ossp, America/New_York, ICU $ICU_COLLATOR_VERSION, libxml2 from $tree"
+echo "gate passed: initdb, pgcrypto + uuid-ossp + vector, America/New_York, ICU $ICU_COLLATOR_VERSION, libxml2 from $tree"
 
 log "publishing"
 # Same never-overwrite publication as build-macos-body.sh: run-unique names created with

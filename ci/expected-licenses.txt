@@ -10,6 +10,7 @@ postgres  *        share/licenses/openssl/LICENSE.txt
 postgres  *        share/licenses/lz4/LICENSE
 postgres  *        share/licenses/zstd/LICENSE
 postgres  *        share/licenses/zstd/COPYING
+postgres  *        share/licenses/pgvector/LICENSE
 postgres  linux-*  share/licenses/libxml2/Copyright
 postgres  linux-*  share/licenses/libxslt/Copyright
 postgres  linux-*  share/licenses/zlib/LICENSE

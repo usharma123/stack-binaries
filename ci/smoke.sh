@@ -10,7 +10,8 @@
 # that, so it also runs in a bare AlmaLinux 8 container as an unprivileged user.
 #
 # Postgres: initdb, start (pg_ctl), one query, the server version, two contrib extensions
-# (pgcrypto, which needs the vendored OpenSSL, and uuid-ossp), the ICU collator version
+# (pgcrypto, which needs the vendored OpenSSL, and uuid-ossp), pgvector with both of its index
+# types, the ICU collator version
 # (EXPECTED_ICU_COLLATOR) and an XPath query (libxml2), then a clean fast stop.
 # Valkey: start valkey-server, PING (by both valkey-cli and the redis-cli link), SET/GET a
 # UTF-8 value, the reported version, then SIGTERM (Stack's stop signal) and a clean exit.
@@ -80,6 +81,12 @@ smoke_postgres() {
   sql -q > "$dir/extensions.out" <<SQL || fail "the extension checks failed (see above)"
 CREATE EXTENSION pgcrypto;
 CREATE EXTENSION "uuid-ossp";
+CREATE EXTENSION vector;
+CREATE TABLE items (id int, v vector(3));
+INSERT INTO items SELECT n, ARRAY[n, n % 7, 1]::vector FROM generate_series(1, 500) n;
+CREATE INDEX hnsw ON items USING hnsw (v vector_l2_ops);
+CREATE INDEX ivfflat ON items USING ivfflat (v vector_cosine_ops) WITH (lists = 5);
+SET enable_seqscan = off;
 DO \$\$ BEGIN
   IF encode(digest('abc', 'sha256'), 'hex') <> 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN
     RAISE EXCEPTION 'pgcrypto digest is wrong'; END IF;
@@ -90,14 +97,15 @@ DO \$\$ BEGIN
   IF xpath('/a/b/text()', '<a><b>x</b></a>'::xml)::text <> '{x}' THEN
     RAISE EXCEPTION 'XPath over xml failed'; END IF;
 END \$\$;
-SELECT extname FROM pg_extension WHERE extname IN ('pgcrypto', 'uuid-ossp') ORDER BY 1;
+SELECT id FROM items ORDER BY v <-> '[250,5,1]' LIMIT 1;
+SELECT extname FROM pg_extension WHERE extname IN ('pgcrypto', 'uuid-ossp', 'vector') ORDER BY 1;
 SQL
-  [ "$(cat "$dir/extensions.out")" = "$(printf 'pgcrypto\nuuid-ossp')" ] || fail "extensions not installed: $(cat "$dir/extensions.out")"
+  [ "$(cat "$dir/extensions.out")" = "$(printf '250\npgcrypto\nuuid-ossp\nvector')" ] || fail "unexpected extension results: $(cat "$dir/extensions.out")"
   run pg_ctl -D "$dir/data" -m fast -w -t 60 stop > "$dir/pg_ctl-stop.log" 2>&1 || fail "pg_ctl stop failed"
   server_pid=
   grep -q "database system is shut down" "$dir/server.log" || fail "the server did not shut down cleanly"
   if grep -E "WARNING|ERROR|FATAL|PANIC" "$dir/server.log"; then fail "the server logged warnings or errors"; fi
-  echo "smoke: postgres $version: initdb, start, query, pgcrypto, uuid-ossp, ICU $EXPECTED_ICU_COLLATOR, xml, stop"
+  echo "smoke: postgres $version: initdb, start, query, pgcrypto, uuid-ossp, vector, ICU $EXPECTED_ICU_COLLATOR, xml, stop"
 }
 
 smoke_valkey() {
