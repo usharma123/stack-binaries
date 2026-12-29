@@ -2,12 +2,15 @@
 
 The recipe this repository runs to publish relocatable Postgres trees (Stack's plan: Stack
 issue #69, experiment E4). macOS is implemented and tested on arm64; the Linux recipe
-(`build-linux.sh`) is written and runs only in CI, which has not run it yet. Paths below are
+(`build-linux.sh`) runs in CI. Paths below are
 relative to the repository root.
 
 | File | What it is |
 |---|---|
-| `postgres/versions.env` | Pinned upstream sources with the digests upstream publishes, `SOURCE_DATE_EPOCH`, the ICU rule |
+| `postgres/<major>.env` | The PostgreSQL release of a major (15 to 19), its digest, its revision (see the top-level README, "Revisions") and `SOURCE_DATE_EPOCH` |
+| `postgres/versions.env` | The other pinned upstream sources with the digests upstream publishes, the ICU rule |
+| `postgres/bump.sh` | Writes `<major>.env` for new PostgreSQL releases |
+| `postgres/snowball-COPYING`, `postgres/snowball-COPYING-19` | The notice of the Snowball stemmers, which PostgreSQL's sources do not contain; 19 vendors a later Snowball |
 | `postgres/build-macos.sh` | The launcher: takes the recipe lock, then always `exec env -i <allowlist>` the build body |
 | `postgres/build-macos-body.sh` | The build (refuses to run unless the launcher started it): download, verify, build deps and Postgres, make relocatable, check, pack twice, validate the archive, moved-tree gate, publish |
 | `postgres/build-linux.sh`, `postgres/build-linux-body.sh` | The same for Linux (x86_64, aarch64; glibc): see "Linux x64 / arm64 (glibc)" below |
@@ -20,18 +23,18 @@ relative to the repository root.
 ## Usage
 
 ```sh
-JOBS=2 postgres/build-macos.sh <work dir> <output dir>
-# -> <output dir>/postgresql-17.12-macos-arm64.tar.gz (+ .sha256)
+PG_MAJOR=18 JOBS=2 postgres/build-macos.sh <work dir> <output dir>
+# -> <output dir>/postgresql-18.7-1-macos-arm64.tar.gz (+ .sha256)
 ```
 
-- **One build at a time.** The launcher's first act is an atomic `mkdir` of
-  `/private/tmp/stack-binaries.postgres.lock`. The build holds it through build, gate,
-  packing, publication and cleanup, and its exit trap (also on SIGINT/SIGTERM/SIGHUP)
-  removes it last. Every trap action is guarded by a flag or name the run set when it created
-  that thing (the build root, the gate directory, the run-unique output names), so a refused
-  run touches nothing it did not make. A second invocation fails at once, naming the lock and
-  the holder's pid. The launcher locates its body (with `CDPATH` unset and `cd`'s output
-  discarded) and checks it exists before taking the lock.
+- **One build of a major at a time.** `PG_MAJOR` chooses the major (default 17). The launcher's
+  first act is an atomic `mkdir` of `/private/tmp/stack-binaries.postgres-<major>.lock`. The build
+  holds it through build, gate, packing, publication and cleanup, and its exit trap (also on
+  SIGINT/SIGTERM/SIGHUP) removes it last. Every trap action is guarded by a flag or name the run
+  set when it created that thing (the build root, the gate directory, the run-unique output
+  names), so a refused run touches nothing it did not make. A second invocation fails at once,
+  naming the lock and the holder's pid. The launcher locates its body (with `CDPATH` unset and
+  `cd`'s output discarded) and checks it exists before taking the lock.
   A lock left by a run that died, a leftover build root or a leftover
   `<build root>.unavailable` is an error with the `rm -rf` command printed; nothing is ever
   removed automatically.
@@ -41,7 +44,7 @@ JOBS=2 postgres/build-macos.sh <work dir> <output dir>
   is no reuse, skip or repack mode. The build root is removed on exit; `KEEP_BUILD_ROOT=1`
   keeps it for debugging only (the next build then refuses until it is removed).
 - **Fixed environment.** `build-macos.sh` is only a launcher: it always replaces itself with
-  `env -i HOME JOBS KEEP_BUILD_ROOT build-macos-body.sh <marker> ...`; there is no variable
+  `env -i HOME JOBS KEEP_BUILD_ROOT PG_MAJOR build-macos-body.sh <marker> ...`; there is no variable
   that skips this. The marker is a file in the lock directory holding the launcher's pid,
   which `exec` keeps. The body refuses to run without it, and refuses any exported variable
   outside the allowlist (bash's own `PWD` and `SHLVL` aside), so it cannot be started from a
@@ -59,18 +62,15 @@ JOBS=2 postgres/build-macos.sh <work dir> <output dir>
   from the executable's path. The build fails if the work or output directory appears
   anywhere in the tree.
 - **Reproducible archive.** `tools/reprotar.py pack`: members sorted by name, owner/group 0
-  with no names, every mtime `SOURCE_DATE_EPOCH` (from versions.env: the newest file in the
+  with no names, every mtime `SOURCE_DATE_EPOCH` (from `<major>.env`: the newest file in the
   source tarball), modes 0755 (directories and executables) or 0644, links 0777. Then
   `gzip -n -9` (no name, no timestamp). The stage is packed twice and the two archives must
   be byte-identical.
 - **Reproducible build.** Besides the archive, the binaries are reproducible: the fixed build
   root keeps compiled-in paths constant, and `SOURCE_DATE_EPOCH` is exported so OpenSSL's
   `built on:` string is the pinned date (it was the only file that differed between two
-  builds before). Two fresh builds in different work directories on this machine gave the
-  same archive: macOS arm64, 28,418,287 bytes, SHA-256
-  `7ff9bc1972af712f5919bf8337401f3e7bb1ce74bb6710483ef8d390d53d662c`. That build predates this
-  repository's layout; the top-level README explains why a fresh build here gives another
-  digest.
+  builds before). CI makes every tarball twice, in
+  different work directories on two runners, and fails unless both are identical.
 - **Archive validation** (`reprotar.py validate`, on the archive, not the stage, with blunt
   rules and no path normalisation): a gzip header with no name or timestamp; one top
   directory; member names with no empty, `.` or `..` component and no leading `/`; every
@@ -99,7 +99,7 @@ JOBS=2 postgres/build-macos.sh <work dir> <output dir>
 
 ## ICU rule
 
-PostgreSQL 17 trees stay on **ICU major 78** for their whole life (project decision,
+PostgreSQL trees of every major stay on **ICU major 78** for their whole life (project decision,
 2026-12-08). Clusters created by the conda build recorded ICU collation version 153.136
 (ICU 78.3) for every ICU collation. A different ICU major changes collator versions, which
 gives version-mismatch warnings and can leave indexes on ICU-collated text in the wrong order
@@ -110,13 +110,14 @@ when the gate passes.
 
 ## What ships
 
-- The 45 contrib extensions PostgreSQL builds, the same set as the conda build. No
-  third-party extensions (no pgvector, no PostGIS).
-- Only the current minor of each major will be published (nothing is published yet). The `stack.lock` v3-to-v4 migration
+- The contrib extensions PostgreSQL builds; for 17 the same 45 as the conda build.
+- [pgvector](https://github.com/pgvector/pgvector) (`vector`), compiled against the tree it ships
+  in, without options for the build machine's own processor. No PostGIS.
+- Only the current minor of each major is published. The `stack.lock` v3-to-v4 migration
   re-locks, so older minors need no tarballs.
 - Licence notices in `share/licenses/`: `postgresql/COPYRIGHT`, `icu/LICENSE`,
   `openssl/LICENSE.txt`, `lz4/LICENSE` (the library's BSD-2-Clause), `zstd/LICENSE` and
-  `zstd/COPYING` (BSD-3-Clause or GPLv2).
+  `zstd/COPYING` (BSD-3-Clause or GPLv2), `pgvector/LICENSE`.
 
 ## Configure choices (what matters for on-disk compatibility)
 
@@ -139,7 +140,7 @@ Stack 0.1.28) with `pg_config` and `pg_controldata`:
 | readline | conda readline + libedit | macOS libedit | psql only |
 | GSSAPI, LDAP, NLS | yes | **dropped** (accepted) | authentication and message translation only; Stack uses trust on loopback |
 | tzdata | `--with-system-tzdata=<conda prefix>/share/zoneinfo` (absolute path) | bundled `share/timezone` | names must resolve; the bundled data has every IANA name |
-| Contrib extensions | 45 control files, no third-party ones (no pgvector, PostGIS) | the same 45 | `CREATE EXTENSION` in existing databases |
+| Contrib extensions | 45 control files, no third-party ones (no pgvector, PostGIS) | the same 45, and `vector` | `CREATE EXTENSION` in existing databases |
 
 ## Dependency strategy
 
@@ -179,7 +180,7 @@ accepts.
 `build-linux.sh` / `build-linux-body.sh` follow the macOS recipe step for step (lock,
 `env -i`, fixed build root `/tmp/stack-binaries/<name>`, pinned and published digests,
 archive validation, moved-tree gate, never-overwrite publication). CI runs them in AlmaLinux 8
-(`ci/linux-build.sh`); they have not run yet. What differs:
+(`ci/linux-build.sh`). What differs:
 
 * **Oldest glibc.** Built on AlmaLinux 8 (glibc 2.28) with its system GCC 8.5, so the binaries
   need glibc 2.28 or newer (RHEL/Alma/Rocky 8+, Debian 10+, Ubuntu 20.04+). CI checks that no

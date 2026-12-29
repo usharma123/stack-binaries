@@ -66,17 +66,11 @@ unset SDKROOT DEVELOPER_DIR CONFIG_SITE MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS 
       DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH DYLD_INSERT_LIBRARIES MACOSX_DEPLOYMENT_TARGET
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C LANG=C TZ=UTC
 
-VALKEY_VERSION=8.1.12
-VALKEY_URL="https://github.com/valkey-io/valkey/archive/refs/tags/${VALKEY_VERSION}.tar.gz"
-VALKEY_SHA256=675bd143a4c42022f7ce10fb012a7a61e0a70b139ff166e3e63fca2bdf05027b
-HASHES_URL=https://raw.githubusercontent.com/valkey-io/valkey-hashes/main/README
-# The release's publication time (2026-11-18T21:36:18Z): the server's build stamp and every
-# tarball member's mtime.
-SOURCE_DATE_EPOCH=1795037778
-
 unset CDPATH
 here=$(cd -- "$(dirname -- "$0")" >/dev/null && pwd -P)
 reprotar=$here/../tools/reprotar.py
+# shellcheck source=version.env
+. "$here/version.env"
 fail() { echo "build.sh: $*" >&2; exit 1; }
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -95,7 +89,8 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) platform=linux-arm64 ;;
   *) fail "unsupported host $(uname -s)-$(uname -m)" ;;
 esac
-name="valkey-${VALKEY_VERSION}-${platform}"
+release=$VALKEY_VERSION${VALKEY_REVISION:+-$VALKEY_REVISION}
+name="valkey-$release-$platform"
 # Outputs are never overwritten: either final name already present (a published pair, or the
 # checksum an interrupted publication left) stops the run before it builds anything.
 for f in "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"; do
@@ -234,6 +229,8 @@ done
 # linenoise keeps its licence in the source header only (its first comment block).
 sed -n '1,/\*\//p' "$src/deps/linenoise/linenoise.c" >"$lic/linenoise-LICENSE"
 licenses+=(linenoise-LICENSE)
+"$python" -I "$here/../tools/notices.py" "$src/src" "$src/deps" > "$lic/NOTICES"
+licenses+=(NOTICES)
 
 # 6. Platform fix-ups and checks, on every real executable.
 while IFS= read -r b; do
@@ -286,6 +283,7 @@ grep -Eq "${VALKEY_VERSION}" <<< "$v" || fail "valkey-benchmark --version: $v"
 cat >"$stage/BUILDINFO" <<EOF
 name=valkey
 version=${VALKEY_VERSION}
+revision=${VALKEY_REVISION}
 platform=${platform}
 source_url=${VALKEY_URL}
 source_sha256=${VALKEY_SHA256}

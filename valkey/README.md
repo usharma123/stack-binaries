@@ -8,6 +8,7 @@ PATH, `src/supervisor.rs:2680`) and project tasks that call `redis-cli` keep wor
 | File | What it is |
 | --- | --- |
 | `build.sh` | The launcher: takes the recipe lock, then always `exec env -i <allowlist>` the build body. |
+| `version.env` | The Valkey release, its digest and our revision of the build. |
 | `build-body.sh` | Builds one platform's tarball on that platform (refuses to run unless the launcher started it): fetch, verify, build, install, check, pack, validate the archive, gate, publish. |
 | `../tools/reprotar.py` | Deterministic packer and archive validator (shared with the Postgres recipe). |
 | `compat/seed.sh`, `compat/verify.sh` | Write and read back one key of each common type, used in the compatibility runs. |
@@ -48,7 +49,7 @@ It validates `JOBS` (a positive integer) and sets an explicit `PATH`, compiler (
 downloads with `curl -q --proto '=https' --proto-redir '=https'` to a temporary name, checks
 the pinned SHA-256 and the one valkey-hashes publishes, and only then renames it.
 
-Output: `<out-dir>/valkey-8.1.12-<platform>.tar.gz` and `.sha256`, written only after the
+Output: `<out-dir>/valkey-8.1.12-1-<platform>.tar.gz` and `.sha256`, written only after the
 archive has been validated and has passed the gate. **Outputs are never overwritten.** Before
 building anything, the run fails if either final name already exists in `<out-dir>`, printing
 the path to remove by hand. At the end, both files are first written under names unique to
@@ -62,7 +63,7 @@ reports as an existing output to clear by hand. The tarball has one top-level di
 (unpack with `strip = 1`):
 
 ```
-valkey-8.1.12-macos-arm64/
+valkey-8.1.12-1-macos-arm64/
   BUILDINFO                       source URL + SHA-256, make flags, deployment target, --version
   bin/valkey-server               the only large binary (2.5 MB, macOS arm64)
   bin/valkey-cli, bin/valkey-benchmark
@@ -74,11 +75,8 @@ valkey-8.1.12-macos-arm64/
   bin/redis-benchmark, redis-check-aof, redis-check-rdb, redis-sentinel -> valkey-*
   share/licenses/valkey/COPYING   Valkey (BSD-3-Clause)
   share/licenses/valkey/{hiredis,lua,linenoise,hdr_histogram,fpconv}-*   vendored deps compiled in
+  share/licenses/valkey/NOTICES   notices that are only comments in source files
 ```
-
-macOS arm64 result: **1,148,018 bytes**, SHA-256
-`c6854681d54baf5f69588234daae3d324061c53c4a4935db82232dc768e60edb` (draft, not published).
-Two builds in two different work directories gave this same archive, byte for byte.
 
 ### Reproducible archive
 
@@ -179,9 +177,7 @@ $BIN/redis-server` and the same for cli, benchmark, check-rdb, check-aof and sen
 
 ## Linux x64 / arm64 (glibc)
 
-The same `build.sh` builds Linux tarballs; CI runs it in AlmaLinux 8 (`ci/linux-build.sh`),
-unchanged, and has not run it yet. Notes:
-
+The same `build.sh` builds Linux tarballs; CI runs it in AlmaLinux 8 (`ci/linux-build.sh`). Notes:
 
 - Build on the oldest glibc to support (for example AlmaLinux 8 / manylinux_2_28, glibc 2.28).
   glibc symbol versions make a newer build refuse to load on older systems. That matches the

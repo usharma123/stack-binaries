@@ -32,7 +32,7 @@
 #   GSSAPI, LDAP, NLS, tcl/perl/python PLs   dropped
 set -euo pipefail
 
-LOCK=/tmp/stack-binaries.postgres.lock
+LOCK=/tmp/stack-binaries.postgres-${PG_MAJOR:-17}.lock
 refuse() { echo "build-linux-body: $* (run build-linux.sh, not this file)" >&2; exit 2; }
 
 # Started by build-linux.sh, and nothing else: its marker (the lock's launcher file, holding
@@ -66,10 +66,11 @@ trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 # The environment holds exactly the launcher's allowlist (bash itself adds PWD and SHLVL).
 for v in $(compgen -e); do
-  case "$v" in HOME|JOBS|KEEP_BUILD_ROOT|PWD|SHLVL|OLDPWD|_) ;; *) refuse "inherited environment variable $v" ;; esac
+  case "$v" in HOME|JOBS|KEEP_BUILD_ROOT|PG_MAJOR|PWD|SHLVL|OLDPWD|_) ;; *) refuse "inherited environment variable $v" ;; esac
 done
 echo "environment: $(compgen -e | tr '\n' ' ')"
 case "${JOBS:-}" in ''|*[!0-9]*|0*) refuse "JOBS must be a positive integer, not '${JOBS:-}'" ;; esac
+case "${PG_MAJOR:-}" in ''|*[!0-9]*) refuse "PG_MAJOR must be a PostgreSQL major, not '${PG_MAJOR:-}'" ;; esac
 case "${KEEP_BUILD_ROOT:-}" in 0|1) ;; *) refuse "KEEP_BUILD_ROOT must be 0 or 1" ;; esac
 # Belt and braces: nothing below may come from the caller's environment.
 unset CONFIG_SITE MAKEFLAGS MFLAGS MAKELEVEL GNUMAKEFLAGS \
@@ -83,6 +84,8 @@ here=$(cd -- "$(dirname -- "$0")" > /dev/null && pwd -P)
 reprotar=$here/../tools/reprotar.py
 # shellcheck source=versions.env
 . "$here/versions.env"
+[ -f "$here/$PG_MAJOR.env" ] || refuse "no recipe for PostgreSQL $PG_MAJOR"
+. "$here/$PG_MAJOR.env"
 # Exported so OpenSSL's build information ("built on: ...") carries the pinned date.
 export SOURCE_DATE_EPOCH
 
@@ -104,7 +107,8 @@ case "$(uname -m)" in
   aarch64) ARCH=arm64; OSSL_TARGET=linux-aarch64 ;;
   *) fail "unsupported arch $(uname -m)" ;;
 esac
-NAME=postgresql-$PG_VERSION-linux-$ARCH
+PG_RELEASE=$PG_VERSION${PG_REVISION:+-$PG_REVISION}
+NAME=postgresql-$PG_RELEASE-linux-$ARCH
 for f in "$OUT/$NAME.tar.gz" "$OUT/$NAME.tar.gz.sha256"; do
   if [ -e "$f" ] || [ -L "$f" ]; then
     fail "the output $f already exists; outputs are never overwritten: remove it by hand (rm -f $f) or use another output directory"
@@ -125,9 +129,7 @@ MAKE="nice -n 10 make -j$JOBS"
 # Fixed build root (see build-macos-body.sh).
 BUILD_PARENT=/tmp/stack-binaries
 ROOT=$BUILD_PARENT/$NAME
-if [ ! -d "$BUILD_PARENT" ]; then
-  mkdir -m 0700 "$BUILD_PARENT"
-fi
+mkdir -m 0700 "$BUILD_PARENT" 2>/dev/null || [ -d "$BUILD_PARENT" ] || fail "cannot create $BUILD_PARENT"
 [ ! -L "$BUILD_PARENT" ] && [ "$(stat -c %u "$BUILD_PARENT")" = "$(id -u)" ] \
   || fail "$BUILD_PARENT is not a directory owned by this user"
 case "$(stat -c %A "$BUILD_PARENT")" in d????-??-?) ;; *) fail "$BUILD_PARENT is writable by others" ;; esac
@@ -148,7 +150,7 @@ curl_https() { curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "
 
 # fetch <url> <algo 256|512> <pinned digest> <published-digest url>: download to a temporary
 # name, check the pinned digest and the digest upstream publishes now, then rename. An empty
-# published-digest URL (zlib, which publishes none; see versions.env) checks the pin only.
+# published-digest URL (zlib and pgvector, which publish none; see versions.env) checks the pin only.
 fetch() {
   local url=$1 algo=$2 want=$3 sums_url=$4 base file got sums published
   base=$(basename "$url")
@@ -186,6 +188,7 @@ fetch "$ICU_URL" 512 "$ICU_SHA512" "$ICU_SHA512_URL"
 fetch "$OPENSSL_URL" 256 "$OPENSSL_SHA256" "$OPENSSL_SHA256_URL"
 fetch "$LZ4_URL" 256 "$LZ4_SHA256" "$LZ4_SHA256_URL"
 fetch "$ZSTD_URL" 256 "$ZSTD_SHA256" "$ZSTD_SHA256_URL"
+fetch "$PGVECTOR_URL" 256 "$PGVECTOR_SHA256" ""
 fetch "$LIBXML2_URL" 256 "$LIBXML2_SHA256" "$LIBXML2_SHA256_URL"
 fetch "$LIBXSLT_URL" 256 "$LIBXSLT_SHA256" "$LIBXSLT_SHA256_URL"
 fetch "$ZLIB_URL" 256 "$ZLIB_SHA256" "$ZLIB_SHA256_URL"
@@ -265,7 +268,8 @@ make -C "$SRC/libxslt" install
 log "PostgreSQL $PG_VERSION"
 unpack "$DL/$(basename "$PG_URL")" postgres
 # -rpath-link lets the linker follow libpq's own dependencies into $DEPS without recording
-# anything; --as-needed keeps libraries a program does not use out of its NEEDED list.
+# anything; --as-needed keeps libraries a program does not use out of its NEEDED list. There is
+# no build ID, as patchelf 0.12 cannot edit every program that has one.
 (cd "$SRC/postgres" && ./configure \
     --prefix="$STAGE" \
     --with-icu --with-openssl --with-lz4 --with-zstd --with-uuid=e2fs \
@@ -274,7 +278,7 @@ unpack "$DL/$(basename "$PG_URL")" postgres
     CC="$CC" \
     CFLAGS="-O2" \
     CPPFLAGS="-I$DEPS/include" \
-    LDFLAGS="-L$DEPS/lib -Wl,-rpath-link,$DEPS/lib -Wl,--as-needed" \
+    LDFLAGS="-L$DEPS/lib -Wl,-rpath-link,$DEPS/lib -Wl,--as-needed -Wl,--build-id=none" \
     ICU_CFLAGS="-I$DEPS/include" ICU_LIBS="-L$DEPS/lib -licui18n -licuuc -licudata" \
     LZ4_CFLAGS="-I$DEPS/include" LZ4_LIBS="$DEPS/lib/liblz4.a" \
     ZSTD_CFLAGS="-I$DEPS/include" ZSTD_LIBS="$DEPS/lib/libzstd.a" \
@@ -283,6 +287,12 @@ unpack "$DL/$(basename "$PG_URL")" postgres
 # libraries through LD_LIBRARY_PATH, set for these two commands only; nothing records it.
 LD_LIBRARY_PATH=$DEPS/lib $MAKE -C "$SRC/postgres" world-bin
 LD_LIBRARY_PATH=$DEPS/lib make -C "$SRC/postgres" install-world-bin
+
+log "pgvector $PGVECTOR_VERSION"
+unpack "$DL/$(basename "$PGVECTOR_URL")" pgvector
+# OPTFLAGS is empty so that no option can name the build machine's own processor.
+LD_LIBRARY_PATH=$DEPS/lib $MAKE -C "$SRC/pgvector" OPTFLAGS= PG_CONFIG="$STAGE/bin/pg_config"
+LD_LIBRARY_PATH=$DEPS/lib make -C "$SRC/pgvector" install OPTFLAGS= PG_CONFIG="$STAGE/bin/pg_config"
 
 log "making the tree relocatable"
 # Each vendored library is copied (its content, not a link) under its SONAME, the name the
@@ -298,20 +308,34 @@ done
 rm -rf "$STAGE"/lib/*.a "$STAGE/lib/pkgconfig"
 
 # Licence notices of PostgreSQL and of every dependency shipped in or linked into the tree.
-LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause"
+LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause postgresql/NOTICES snowball/COPYING icu/NOTICES openssl/NOTICES zstd/NOTICES libxml2/NOTICES libxslt/NOTICES libuuid/NOTICES"
 lic=$STAGE/share/licenses
-mkdir -p "$lic/postgresql" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
+mkdir -p "$lic/postgresql" "$lic/snowball" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
 cp "$SRC/postgres/COPYRIGHT" "$lic/postgresql/COPYRIGHT"
 cp "$SRC/icu/LICENSE" "$lic/icu/LICENSE"
 cp "$SRC/openssl/LICENSE.txt" "$lic/openssl/LICENSE.txt"
 cp "$SRC/lz4/lib/LICENSE" "$lic/lz4/LICENSE"          # the library's (BSD-2-Clause)
 cp "$SRC/zstd/LICENSE" "$lic/zstd/LICENSE"            # BSD-3-Clause ...
 cp "$SRC/zstd/COPYING" "$lic/zstd/COPYING"            # ... or GPLv2, at the user's choice
+cp "$SRC/pgvector/LICENSE" "$lic/pgvector/LICENSE"
 cp "$SRC/libxml2/Copyright" "$lic/libxml2/Copyright"  # MIT
 cp "$SRC/libxslt/Copyright" "$lic/libxslt/Copyright"  # MIT (libxslt and libexslt)
 cp "$SRC/zlib/LICENSE" "$lic/zlib/LICENSE"            # zlib licence
 cp "$SRC/util-linux/libuuid/COPYING" "$lic/libuuid/COPYING"   # BSD-3-Clause, text below
 cp "$SRC/util-linux/Documentation/licenses/COPYING.BSD-3-Clause" "$lic/libuuid/COPYING.BSD-3-Clause"
+# The stemmers in PostgreSQL's sources. A major that vendors a later Snowball has its own copy.
+snowball=$here/snowball-COPYING-$PG_MAJOR
+[ -f "$snowball" ] || snowball=$here/snowball-COPYING
+cp "$snowball" "$lic/snowball/COPYING"
+# The notices that exist only as comments in the sources.
+notices() { local to=$1; shift; (cd "$SRC" && /usr/bin/python3 -I "$here/../tools/notices.py" "$@") > "$lic/$to/NOTICES"; }
+notices postgresql postgres/src postgres/contrib
+notices icu icu/source/common icu/source/i18n
+notices openssl openssl/crypto openssl/ssl openssl/providers openssl/include
+notices zstd zstd/lib
+notices libxml2 libxml2
+notices libxslt libxslt/libxslt libxslt/libexslt
+notices libuuid util-linux/libuuid/src
 
 # ELF files: regular files starting with \x7fELF.
 elfs=()
@@ -337,7 +361,7 @@ for f in "${elfs[@]}"; do
   # Debug sections name the build's object files; strip before patchelf rewrites the file.
   strip --strip-debug "$f"
   # --set-rpath writes DT_RUNPATH (and removes any DT_RPATH libtool recorded).
-  patchelf --set-rpath "$runpath" "$f"
+  patchelf --set-rpath "$runpath" "$f" || fail "patchelf failed on ${f#"$STAGE"/}"
 done
 
 log "checking the tree"
@@ -392,10 +416,11 @@ done
 
 configure_line=$("$STAGE/bin/pg_config" --configure)
 cat > "$STAGE/BUILD-INFO.txt" <<EOF
-postgresql $PG_VERSION built by postgres/build-linux.sh
+postgresql $PG_RELEASE built by postgres/build-linux.sh
 platform linux-$ARCH, glibc $GLIBC_VERSION (the oldest it runs on), $GCC_VERSION, $PATCHELF_VERSION
 build root $ROOT (compiled-in anchor only; the tree locates itself at run time)
 source $PG_URL sha256 $PG_SHA256
+pgvector $PGVECTOR_VERSION, source $PGVECTOR_URL sha256 $PGVECTOR_SHA256
 icu $ICU_VERSION (vendored, collator $ICU_COLLATOR_VERSION, static libstdc++), openssl $OPENSSL_VERSION (vendored), libxml2 $LIBXML2_VERSION (vendored), libxslt $LIBXSLT_VERSION (vendored), lz4 $LZ4_VERSION (static), zstd $ZSTD_VERSION (static), zlib $ZLIB_VERSION (static), libuuid from util-linux $UTIL_LINUX_VERSION (static)
 system: glibc only; no readline
 configure: $configure_line
@@ -455,9 +480,11 @@ gate_ready || fail "the server was not ready in 30 s"
 run psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres <<SQL
 CREATE EXTENSION pgcrypto;      -- vendored OpenSSL
 CREATE EXTENSION "uuid-ossp";   -- the static libuuid
+CREATE EXTENSION vector;
 DO \$\$ BEGIN
   IF encode(digest('abc', 'sha256'), 'hex') <> 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' THEN
     RAISE EXCEPTION 'pgcrypto digest is wrong'; END IF;
+  IF '[1,2,3]'::vector <-> '[1,2,5]' <> 2 THEN RAISE EXCEPTION 'pgvector distance is wrong'; END IF;
   IF uuid_generate_v4() IS NULL THEN RAISE EXCEPTION 'uuid-ossp failed'; END IF;
   PERFORM set_config('TimeZone', 'America/New_York', false);
   IF (timestamptz '2026-07-01 12:00:00+00')::text <> '2026-07-01 08:00:00-04' THEN
@@ -479,7 +506,7 @@ mv "$ROOT.unavailable" "$ROOT"
 chmod -R u+w "$GATE"
 rm -rf "$GATE"
 gate_created=0
-echo "gate passed: initdb, pgcrypto + uuid-ossp, America/New_York, ICU $ICU_COLLATOR_VERSION, libxml2 from $tree"
+echo "gate passed: initdb, pgcrypto + uuid-ossp + vector, America/New_York, ICU $ICU_COLLATOR_VERSION, libxml2 from $tree"
 
 log "publishing"
 # Same never-overwrite publication as build-macos-body.sh: run-unique names created with

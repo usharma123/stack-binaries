@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Check a built tarball's layout and licence files.
 
-    check-archive.py <tarball> <postgres|valkey> <platform> <expected-licenses file>
+    check-archive.py <tarball> <tag> <platform> <expected-licenses file>
 
 Fails (exit 1, one line per problem) unless:
-  - the file is named <prefix>-<version>-<platform>.tar.gz (prefix postgresql or valkey) and has
-    a sibling <file>.sha256 whose single line is "<64 hex>  <file name>" matching the file;
+  - the file is named after the release tag (postgresql-<version>-<platform>.tar.gz for
+    postgres-<version>, valkey-<version>-<platform>.tar.gz for valkey-<version>) and has a sibling
+    <file>.sha256 whose single line is "<64 hex>  <file name>" matching the file;
   - the archive has exactly one top-level directory, named like the file without .tar.gz, with
     bin/ directly beneath it and share/licenses/<component>/ (postgresql or valkey);
-  - every licence file listed for this recipe and platform is a non-empty regular file;
+  - every licence file listed for this recipe and platform is a non-empty regular file that
+    contains the text listed with it, if any;
   - Postgres: bin/postgres, bin/initdb, bin/pg_ctl and bin/psql are executable regular files;
   - Valkey: bin/valkey-server and bin/valkey-cli are executable regular files, and
     bin/redis-server and bin/redis-cli are symbolic links to exactly valkey-server and
@@ -17,7 +19,6 @@ Fails (exit 1, one line per problem) unless:
 import fnmatch
 import hashlib
 import os
-import re
 import sys
 import tarfile
 
@@ -28,15 +29,15 @@ PLATFORMS = ("macos-arm64", "linux-x64", "linux-arm64")
 def main(argv):
     if len(argv) != 4:
         sys.exit(__doc__.strip().splitlines()[2].strip())
-    path, recipe, platform, expected_file = argv
+    path, tag, platform, expected_file = argv
+    recipe, _, version = tag.partition("-")
     problems = []
     if recipe not in PREFIX or platform not in PLATFORMS:
-        sys.exit(f"check-archive: unknown recipe {recipe!r} or platform {platform!r}")
+        sys.exit(f"check-archive: unknown tag {tag!r} or platform {platform!r}")
     prefix = PREFIX[recipe]
     name = os.path.basename(path)
-    m = re.fullmatch(rf"{prefix}-(\d[0-9A-Za-z.]*)-{re.escape(platform)}\.tar\.gz", name)
-    if not m:
-        problems.append(f"file name {name!r} is not {prefix}-<version>-{platform}.tar.gz")
+    if name != f"{prefix}-{version}-{platform}.tar.gz":
+        problems.append(f"file name {name!r} is not {prefix}-{version}-{platform}.tar.gz")
     top = name[: -len(".tar.gz")]
 
     digest = hashlib.sha256()
@@ -54,11 +55,14 @@ def main(argv):
         problems.append(f"{os.path.basename(sidecar)} is missing")
 
     members = {}
+    texts = {}
     tops = set()
     with tarfile.open(path, "r:gz") as tar:
         for info in tar:
             members[info.name] = info
             tops.add(info.name.split("/", 1)[0])
+            if info.isreg() and info.name.startswith(f"{top}/share/licenses/"):
+                texts[info.name] = tar.extractfile(info).read().decode("utf-8", "replace")
     if tops != {top}:
         problems.append(f"top-level entries {sorted(tops)}, want exactly [{top!r}]")
     if top not in members or not members[top].isdir():
@@ -97,9 +101,9 @@ def main(argv):
             fields = line.split("#", 1)[0].split()
             if not fields:
                 continue
-            if len(fields) != 3:
+            if len(fields) not in (3, 4):
                 sys.exit(f"check-archive: bad line in {expected_file}: {line!r}")
-            r, pattern, rel = fields
+            r, pattern, rel = fields[:3]
             if r != recipe or not fnmatch.fnmatchcase(platform, pattern):
                 continue
             expected += 1
@@ -108,6 +112,8 @@ def main(argv):
                 problems.append(f"licence file {rel} is missing")
             elif m.size == 0:
                 problems.append(f"licence file {rel} is empty")
+            elif fields[3:] and fields[3] not in texts[m.name]:
+                problems.append(f"licence file {rel} does not contain {fields[3]}")
     if expected == 0:
         problems.append(f"no expected licence files listed for {recipe} {platform}")
 

@@ -2,7 +2,8 @@
 
 Build recipes and release tarballs for the service binaries that Stack's presets install:
 
-- **PostgreSQL** for the `postgres` preset (17.12 so far), and
+- **PostgreSQL** 15, 16, 17, 18 and 19 for the `postgres` preset, each with
+  [pgvector](https://github.com/pgvector/pgvector) and the contrib extensions, and
 - **Valkey** for the `redis` preset (8.1.12; Valkey keeps the `redis-server` and `redis-cli`
   names as links, so the preset and project tasks keep working).
 
@@ -15,9 +16,10 @@ equals the digest recorded in its lock file.
 
 | Path | What it is |
 | --- | --- |
-| `postgres/` | PostgreSQL recipe: `build-macos.sh` / `build-macos-body.sh` (macOS), `build-linux.sh` / `build-linux-body.sh` (Linux, glibc), `versions.env` (pinned sources, ICU rule), `compat/` (data-directory compatibility checks), `README.md` |
-| `valkey/` | Valkey recipe (macOS and Linux): `build.sh` (launcher), `build-body.sh` (the build), `compat/`, `README.md`, `VERSION-MAPPING.md` (how existing `redis` version requests map to Valkey 8) |
+| `postgres/` | PostgreSQL recipe: `build-macos.sh` / `build-macos-body.sh` (macOS), `build-linux.sh` / `build-linux-body.sh` (Linux, glibc), `<major>.env` (the PostgreSQL release and revision), `versions.env` (the other pinned sources, ICU rule), `bump.sh` (writes `<major>.env` for a new release), `compat/` (data-directory compatibility checks), `README.md` |
+| `valkey/` | Valkey recipe (macOS and Linux): `build.sh` (launcher), `build-body.sh` (the build), `version.env` (the Valkey release and revision), `compat/`, `README.md`, `VERSION-MAPPING.md` (how existing `redis` version requests map to Valkey 8) |
 | `tools/reprotar.py` | Shared deterministic packer and archive validator |
+| `tools/notices.py` | Collects the licence notices that exist only as comments in the sources |
 | `.github/workflows/build.yml` | CI: builds, reproducibility check, smoke tests, manifest, release |
 | `ci/` | The scripts and data the workflow runs (see "CI builds") |
 | `THIRD_PARTY.md` | Every component in the tarballs, its version, licence and source |
@@ -34,22 +36,22 @@ Homebrew, MacPorts or conda is used: each build runs in an emptied environment w
 explicit `PATH`.
 
 ```sh
-# PostgreSQL 17.12 -> <out>/postgresql-17.12-macos-arm64.tar.gz (+ .sha256)
-JOBS=2 postgres/build-macos.sh <work dir> <out dir>
+# PostgreSQL 18.7, revision 1 -> <out>/postgresql-18.7-1-macos-arm64.tar.gz (+ .sha256)
+PG_MAJOR=18 JOBS=2 postgres/build-macos.sh <work dir> <out dir>
 
-# Valkey 8.1.12 -> <out>/valkey-8.1.12-macos-arm64.tar.gz (+ .sha256)
+# Valkey 8.1.12, revision 1 -> <out>/valkey-8.1.12-1-macos-arm64.tar.gz (+ .sha256)
 JOBS=2 valkey/build.sh <work dir> <out dir>
 ```
 
 - `<work dir>` must be absent or empty, and its path must not contain whitespace. Every run is
   a release build from nothing; there is no reuse or repack mode. `make` runs under
   `nice -n 10` with `JOBS` jobs (default 2).
-- One build per recipe at a time: each launcher takes a lock
-  (`/private/tmp/stack-binaries.<recipe>.lock`, `/tmp/...` on Linux) and a second invocation
-  fails at once. A lock or build root left by a run that died is reported with the command to
+- One build per target at a time: each launcher takes a lock
+  (`/private/tmp/stack-binaries.postgres-<major>.lock` or `.valkey.lock`, `/tmp/...` on Linux)
+  and a second invocation fails at once. A lock or build root left by a run that died is reported with the command to
   remove it; nothing is removed automatically.
 - The launcher always re-executes the build body under `env -i` with a short allowlist
-  (`HOME`, `JOBS`, and for Postgres `KEEP_BUILD_ROOT`). The body refuses to run any other way.
+  (`HOME`, `JOBS`, and for Postgres `PG_MAJOR` and `KEEP_BUILD_ROOT`). The body refuses to run any other way.
 - Before publishing, each build validates the archive itself and runs a moved-tree gate:
   the archive is extracted elsewhere, made read-only, and the build tree hidden, then the
   server is started from it (Postgres: `initdb`, extensions, a named time zone, the ICU
@@ -63,23 +65,30 @@ newer glibc.
 ## CI builds
 
 `.github/workflows/build.yml` runs on every pull request and on manual dispatch (no schedule,
-no push trigger). Jobs:
+no push trigger). A target is one PostgreSQL major (`postgres-15` to `postgres-19`) or `valkey`.
+Jobs, per target:
 
-1. **build**: each recipe on each platform, **twice**, in separate jobs on separate runners
-   (12 jobs). The two attempts use different work-directory paths.
+1. **plan** (one job for the run): the targets and the release tag of each (`ci/plan.sh`, from the
+   values the recipes read). Every later job takes the exact file names from these tags. A pull
+   request builds what its files can affect: `postgres/17.env` only `postgres-17`, `valkey/` only
+   `valkey`, the shared recipe every PostgreSQL major, `ci/` and the workflow everything,
+   documentation nothing. A manual run builds its `targets` input: by default every target whose
+   tag does not exist yet.
+1. **build**: each target on each platform, **twice**, in separate jobs on separate runners
+   (6 jobs). The two attempts use different work-directory paths.
    - `macos-arm64`: runner `macos-15`, with a fixed Xcode (`XCODE_VERSION` in the workflow;
      the job fails if the image lacks it).
    - `linux-x64` (`ubuntu-24.04`) and `linux-arm64` (`ubuntu-24.04-arm`): inside the
      `almalinux:8.10` container, pinned by digest. The build tools come from AlmaLinux's
      signed repositories (plus EPEL for `patchelf`); `toolchain.txt` in each build artifact
      records every installed package.
-2. **compare** (6 jobs): the two builds of each tarball must have the same SHA-256, or the
+1. **compare** (3 jobs): the two builds of each tarball must have the same SHA-256, or the
    job fails and prints the toolchain differences and a member-by-member archive diff
-   (`ci/compare.sh`, `ci/tardiff.py`). It also checks the `.sha256` sibling, the layout (one
-   top directory, `bin/`, `share/licenses/<component>/`, Valkey's `redis-server` and
-   `redis-cli` links) and every licence file in `ci/expected-licenses.txt`
-   (`ci/check-archive.py`).
-3. **smoke** (10 jobs): on a clean runner, the tarball is unpacked into a fresh directory and
+   (`ci/compare.sh`, `ci/tardiff.py`). It also refuses any file that is not part of the build, and
+   checks the `.sha256` sibling, the layout (one top directory, `bin/`,
+   `share/licenses/<component>/`, Valkey's `redis-server` and `redis-cli` links) and every licence
+   file in `ci/expected-licenses.txt` (`ci/check-archive.py`).
+1. **smoke** (5 jobs): on a clean runner, the tarball is unpacked into a fresh directory and
    moved to another name, then (`ci/smoke.sh`):
    - library checks: no binary may load a library from outside the tree except those
      `ci/system-libs.txt` allows (macOS: the documented `/usr/lib` libraries; Linux: glibc
@@ -88,32 +97,42 @@ no push trigger). Jobs:
    - glibc floor: no Linux binary may require a glibc symbol version newer than **2.28**
      (`GLIBC_MAX`; `readelf -V`), and every Linux tarball is also run in a bare AlmaLinux 8
      container (glibc 2.28), unprivileged and without network;
-   - Postgres: `initdb`, start, a query, `SHOW server_version`, `CREATE EXTENSION pgcrypto`
-     and `uuid-ossp`, the ICU collator version, an XPath query, a clean stop;
+   - Postgres: `initdb`, start, a query, `SHOW server_version`, `CREATE EXTENSION` for `pgcrypto`,
+     `uuid-ossp` and `vector` (a query that uses an HNSW index and one that uses an IVFFlat index),
+     the ICU collator version, an XPath query, a clean stop;
    - Valkey: start, `PING` (also through `redis-cli`), `SET`/`GET`, the reported version,
      SIGTERM and a clean exit.
-4. **manifest**: collects one build of each tarball (the other is byte-identical) into
-   `release-assets`, one directory per release with the tarballs, their `.sha256` files and
-   `<tag>-manifest.json` (every asset's name, SHA-256, size and URL).
-5. **release**: see below. It never runs on pull requests.
+1. **manifest** (one for the run): collects one build of each planned tarball (the other is
+   byte-identical), fails if a file is missing or not planned, and writes `release-assets`: one
+   directory per release with the tarballs, their `.sha256` files and `<tag>-manifest.json` (every
+   asset's name, SHA-256, size and URL).
+1. **release** (one for the run): see below. It never runs on pull requests.
 
 Every action is pinned to a full commit SHA, the workflow's default token permissions are
 none (`contents: read` for the jobs that check out, `contents: write` only in the release
 job), checkouts do not keep credentials, and no secret reaches a build job. Every source
-archive the recipes download is checked against a SHA-256 pinned in this repository (and,
-except zlib, against the digest upstream publishes).
+archive the recipes download is checked against a digest pinned in this repository (SHA-512 for
+ICU, SHA-256 for the others) and, except zlib and pgvector, against the one upstream publishes.
+
+One PostgreSQL major takes about 63 runner minutes (17 of them macOS), Valkey about 11 (measured
+on the first release run), so about 5 h 15 min for the five majors and 5 h 25 min for everything.
+The runners are free for a public repository. The jobs run side by side, so a run lasts as long
+as its slowest build plus the smoke tests, or longer when the macOS jobs (two per target) wait
+for runners.
 
 ## Releases
 
 A release is cut by a manual run of the **build** workflow on `main` with the `release`
-input set to `postgres`, `valkey` or `both`. The release job runs only if every build,
-comparison and smoke test of that same run passed. It refuses to run if the tag already
-exists or any release (draft included) uses it, creates a draft with the verified files,
-checks the stored assets against the manifest, publishes it (never marked "latest"), and
-then downloads every asset from its public URL to check its SHA-256. The `release` GitHub
-environment can require an approval before the job starts.
+input on; every target of the run becomes a release of its own. The release job runs only if
+every build, comparison and smoke test of that same run passed. It publishes nothing if one
+of the tags already exists for something else. It makes a draft of every release and checks the name,
+size and SHA-256 of all seven files GitHub stored. Only when all drafts are right does it publish
+them (never marked "latest"), checking after each that the tag points at the built commit, that
+GitHub reports the release as immutable, and that every asset downloads with the right SHA-256. The
+`release` GitHub environment can require an approval before the job starts.
 
-One release per tool version. Tags and asset URLs:
+Tags and asset URLs, where `<ver>` is the upstream version, or the version and a revision
+(`18.7-1`):
 
 ```
 https://github.com/usharma123/stack-binaries/releases/download/postgres-<ver>/postgresql-<ver>-<platform>.tar.gz
@@ -126,12 +145,62 @@ https://github.com/usharma123/stack-binaries/releases/download/valkey-<ver>/valk
 `<64 hex>  <tarball file name>`. Each release also has `<tag>-manifest.json`. Each tarball
 has exactly one top-level directory, named like the file without `.tar.gz`.
 
-- **Releases are immutable.** A published tag and its assets are never replaced. Rebuilding
-  or changing the recipe for a version that is already released is out of scope for now:
-  there is no revision scheme, so a fix needs a new upstream version.
+- **A published release is never changed.** The scripts never replace a published tag or asset: a
+  changed recipe or a fixed library needs a new revision. GitHub enforces this only for releases
+  published while the repository's setting "immutable releases" is on. It was off for
+  `postgres-17.12` and `valkey-8.1.12`, so GitHub still allows changes to those two. The release job
+  fails if GitHub does not report a new release as immutable. To switch the setting on, an owner runs
+  `gh api --method PUT repos/usharma123/stack-binaries/immutable-releases`.
 - **Tag names are reserved.** Stack lists versions from this repository's Git tags, so
   nothing other than a release may be tagged `postgres-*` or `valkey-*`.
 - Nothing should rely on the repository's "latest release".
+
+### Revisions
+
+`PG_REVISION` in `postgres/<major>.env` and `VALKEY_REVISION` in `valkey/version.env` number the
+builds of one upstream release: `postgres-18.7-1`, then `postgres-18.7-2` for the same PostgreSQL
+with, say, a newer OpenSSL.
+
+- **15, 16, 18 and 19 always have a revision**, from 1. Stack 0.3.1 and older do not see a tag with a
+  revision, and resolve `latest`, or no version, to the highest tag without one. A tag
+  `postgres-18.7` would move their users from 17 to 18, whose data directory is another format.
+  `ci/plan.sh` refuses to build such a release.
+- **17 and Valkey have none for a new upstream release** (`postgres-17.13`, `valkey-8.1.13`; leave
+  the value empty), so that those Stacks get it too. A rebuild of a release that is already published
+  gets one (`postgres-17.12-1`, `valkey-8.1.12-1`). Only a later Stack installs it.
+
+### Publishing a security release
+
+PostgreSQL publishes a new minor release of every supported major on the same day, on dates
+announced a year ahead. To publish all of ours that day:
+
+1. `git switch -c postgres-security`
+2. `postgres/bump.sh 15.21 16.17 17.13 18.8 19.1` writes the five `postgres/<major>.env` files.
+3. For an OpenSSL, ICU, libxml2 or libxslt fix, edit `postgres/versions.env` as well.
+4. `git commit -am "Update PostgreSQL" && git push -u origin HEAD && gh pr create --fill`
+5. Wait for the checks of the pull request: they build and test all changed majors.
+6. `gh pr merge --merge`
+7. `gh workflow run build.yml --ref main -f targets=unpublished -f release=true`
+8. `gh run watch` until the release job is done, which has then downloaded and checked every asset.
+   If it fails, see "A failed release job" below.
+9. `git ls-remote --tags origin` lists the five new tags.
+10. In a project, `stack compile --update` moves the lock and `stack up` installs the release.
+
+For a library fix between PostgreSQL releases, replace step 2 by raising `PG_REVISION` in each
+`postgres/<major>.env` (17 gets one then), and in step 10 expect only Stacks after 0.3.1 to see it.
+
+### A failed release job
+
+The job first makes a draft of every release and checks it, and only then publishes one after the
+other. GitHub cannot publish several at once, so a job that stops in between leaves some published.
+
+- **Run it again:** `gh run rerun <run id> --failed`. It leaves alone what is published, replaces the
+  drafts the first attempt left, and publishes the rest from the same files. Step 7 does the same with
+  new builds of what is not published yet.
+- **"does not report ... as immutable":** the setting was off. Switch it on (see "Releases"), delete
+  that one release and its tag (`gh release delete <tag> --cleanup-tag`), then run the job again.
+- **"already exists and is not this run's release":** the tag was made by hand or from another commit.
+  Find out by whom before anything else; raise the revision to publish.
 
 ## Publication rule (local builds)
 
@@ -148,29 +217,13 @@ Archives are packed deterministically: sorted members, owner 0:0, every mtime se
 release's `SOURCE_DATE_EPOCH`, normalised modes, `gzip -n`. The caller's work and output
 directories never reach the binaries. Postgres is built under one fixed internal root, which
 stays in the tree as strings (`pg_config`, OpenSSL's module paths) and is not needed at run
-time: the recipe's gate runs the installed tree with that root unavailable. Two fresh builds of each recipe in different work directories gave byte-identical
-archives.
+time: the recipe's gate runs the installed tree with that root unavailable. Two fresh builds
+of each recipe in different work directories gave byte-identical archives.
 
 **Limit:** by hand this was shown on one macOS arm64 machine only. CI now checks it per
 platform on every run (two builds in separate jobs), but only between two runners of the same
 image in the same run; reproducibility across Xcode versions, runner images or months apart
 is not claimed.
-
-Build results from the reviewed recipes (macOS arm64, by hand). These are **build results,
-not published releases**.
-
-| Tarball | Bytes | SHA-256 |
-| --- | --- | --- |
-| `postgresql-17.12-macos-arm64.tar.gz` | 28,418,287 | `7ff9bc1972af712f5919bf8337401f3e7bb1ce74bb6710483ef8d390d53d662c` |
-| `valkey-8.1.12-macos-arm64.tar.gz` | 1,148,018 | `c6854681d54baf5f69588234daae3d324061c53c4a4935db82232dc768e60edb` |
-
-The Postgres archive contains `BUILD-INFO.txt`, whose first line names the recipe script by
-its path. In this repository that path is `postgres/build-macos.sh`, so a build from this
-repository will give a different Postgres archive than the one above. Repacking the reviewed
-tree with only that line changed gives 28,418,288 bytes, SHA-256
-`303ffdb2998f982e61344164ee0c3b2466feadacdeabf4e6f8c2d6317e190f50`. That digest is a
-prediction and has not been built. The Valkey archive names no path and is unaffected. A CI
-build uses another Xcode than the hand build, so its digests may differ from both.
 
 ## Licence
 
@@ -181,11 +234,9 @@ tarball under `share/licenses/` and are listed in `THIRD_PARTY.md`.
 
 ## Not yet done
 
-- **First CI run:** the workflow and the Linux recipes have not run yet. The Linux-specific
-  steps (`build-linux-body.sh`, the Valkey recipe's `readelf` checks, the CI checks) have
-  never been exercised.
 - **Intel Mac** (macOS x64): not built or tested.
-- **Other PostgreSQL majors:** only 17 has a recipe.
+- **PostgreSQL 14 and older:** not built. PostgreSQL no longer supports them (14.25, of
+  12 November 2026, was the last 14), and pgvector 1.0 needs 15.
 - **musl** (Alpine): not built. It would need its own build container (for example Alpine),
   a musl variant of every check (`ldd` and the glibc version check do not apply), its own
   platform names and assets, and Stack choosing the asset by C library.
