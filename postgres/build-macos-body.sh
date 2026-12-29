@@ -251,9 +251,9 @@ cp "$DEPS/lib/libicudata.$icu_major.dylib" "$DEPS/lib/libicuuc.$icu_major.dylib"
 rm -rf "$STAGE"/lib/*.a "$STAGE/lib/pkgconfig"
 
 # Licence notices of PostgreSQL and of every dependency shipped in or linked into the tree.
-LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE"
+LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE postgresql/NOTICES snowball/COPYING icu/NOTICES openssl/NOTICES zstd/NOTICES"
 lic=$STAGE/share/licenses
-mkdir -p "$lic/postgresql" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector"
+mkdir -p "$lic/postgresql" "$lic/snowball" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector"
 cp "$SRC/postgres/COPYRIGHT" "$lic/postgresql/COPYRIGHT"
 cp "$SRC/icu/LICENSE" "$lic/icu/LICENSE"
 cp "$SRC/openssl/LICENSE.txt" "$lic/openssl/LICENSE.txt"
@@ -261,6 +261,13 @@ cp "$SRC/lz4/lib/LICENSE" "$lic/lz4/LICENSE"          # the library's (BSD-2-Cla
 cp "$SRC/zstd/LICENSE" "$lic/zstd/LICENSE"            # BSD-3-Clause ...
 cp "$SRC/zstd/COPYING" "$lic/zstd/COPYING"            # ... or GPLv2, at the user's choice
 cp "$SRC/pgvector/LICENSE" "$lic/pgvector/LICENSE"
+cp "$here/snowball-COPYING" "$lic/snowball/COPYING"    # the stemmers in PostgreSQL's sources
+# The notices that exist only as comments in the sources.
+notices() { local to=$1; shift; (cd "$SRC" && /usr/bin/python3 -I "$here/../tools/notices.py" "$@") > "$lic/$to/NOTICES"; }
+notices postgresql postgres/src postgres/contrib
+notices icu icu/source/common icu/source/i18n
+notices openssl openssl/crypto openssl/ssl openssl/providers openssl/include
+notices zstd zstd/lib
 
 all_files=$(find "$STAGE/bin" "$STAGE/lib" -type f)
 machos=()

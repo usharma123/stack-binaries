@@ -10,6 +10,7 @@ relative to the repository root.
 | `postgres/<major>.env` | The PostgreSQL release of a major (15 to 18), its digest, its revision (see the top-level README, "Revisions") and `SOURCE_DATE_EPOCH` |
 | `postgres/versions.env` | The other pinned upstream sources with the digests upstream publishes, the ICU rule |
 | `postgres/bump.sh` | Writes `<major>.env` for new PostgreSQL releases |
+| `postgres/snowball-COPYING` | The notice of the Snowball stemmers, which PostgreSQL's sources do not contain |
 | `postgres/build-macos.sh` | The launcher: takes the recipe lock, then always `exec env -i <allowlist>` the build body |
 | `postgres/build-macos-body.sh` | The build (refuses to run unless the launcher started it): download, verify, build deps and Postgres, make relocatable, check, pack twice, validate the archive, moved-tree gate, publish |
 | `postgres/build-linux.sh`, `postgres/build-linux-body.sh` | The same for Linux (x86_64, aarch64; glibc): see "Linux x64 / arm64 (glibc)" below |
@@ -68,11 +69,8 @@ PG_MAJOR=18 JOBS=2 postgres/build-macos.sh <work dir> <output dir>
 - **Reproducible build.** Besides the archive, the binaries are reproducible: the fixed build
   root keeps compiled-in paths constant, and `SOURCE_DATE_EPOCH` is exported so OpenSSL's
   `built on:` string is the pinned date (it was the only file that differed between two
-  builds before). Two fresh builds in different work directories on this machine gave the
-  same archive: macOS arm64, 28,418,287 bytes, SHA-256
-  `7ff9bc1972af712f5919bf8337401f3e7bb1ce74bb6710483ef8d390d53d662c`. That build predates this
-  repository's layout; the top-level README explains why a fresh build here gives another
-  digest.
+  builds before). CI makes every tarball twice, in
+  different work directories on two runners, and fails unless both are identical.
 - **Archive validation** (`reprotar.py validate`, on the archive, not the stage, with blunt
   rules and no path normalisation): a gzip header with no name or timestamp; one top
   directory; member names with no empty, `.` or `..` component and no leading `/`; every

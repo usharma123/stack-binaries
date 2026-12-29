@@ -308,9 +308,9 @@ done
 rm -rf "$STAGE"/lib/*.a "$STAGE/lib/pkgconfig"
 
 # Licence notices of PostgreSQL and of every dependency shipped in or linked into the tree.
-LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause"
+LICENSES="postgresql/COPYRIGHT icu/LICENSE openssl/LICENSE.txt lz4/LICENSE zstd/LICENSE zstd/COPYING pgvector/LICENSE libxml2/Copyright libxslt/Copyright zlib/LICENSE libuuid/COPYING libuuid/COPYING.BSD-3-Clause postgresql/NOTICES snowball/COPYING icu/NOTICES openssl/NOTICES zstd/NOTICES libxml2/NOTICES libxslt/NOTICES libuuid/NOTICES"
 lic=$STAGE/share/licenses
-mkdir -p "$lic/postgresql" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
+mkdir -p "$lic/postgresql" "$lic/snowball" "$lic/icu" "$lic/openssl" "$lic/lz4" "$lic/zstd" "$lic/pgvector" "$lic/libxml2" "$lic/libxslt" "$lic/zlib" "$lic/libuuid"
 cp "$SRC/postgres/COPYRIGHT" "$lic/postgresql/COPYRIGHT"
 cp "$SRC/icu/LICENSE" "$lic/icu/LICENSE"
 cp "$SRC/openssl/LICENSE.txt" "$lic/openssl/LICENSE.txt"
@@ -323,6 +323,16 @@ cp "$SRC/libxslt/Copyright" "$lic/libxslt/Copyright"  # MIT (libxslt and libexsl
 cp "$SRC/zlib/LICENSE" "$lic/zlib/LICENSE"            # zlib licence
 cp "$SRC/util-linux/libuuid/COPYING" "$lic/libuuid/COPYING"   # BSD-3-Clause, text below
 cp "$SRC/util-linux/Documentation/licenses/COPYING.BSD-3-Clause" "$lic/libuuid/COPYING.BSD-3-Clause"
+cp "$here/snowball-COPYING" "$lic/snowball/COPYING"    # the stemmers in PostgreSQL's sources
+# The notices that exist only as comments in the sources.
+notices() { local to=$1; shift; (cd "$SRC" && /usr/bin/python3 -I "$here/../tools/notices.py" "$@") > "$lic/$to/NOTICES"; }
+notices postgresql postgres/src postgres/contrib
+notices icu icu/source/common icu/source/i18n
+notices openssl openssl/crypto openssl/ssl openssl/providers openssl/include
+notices zstd zstd/lib
+notices libxml2 libxml2
+notices libxslt libxslt/libxslt libxslt/libexslt
+notices libuuid util-linux/libuuid/src
 
 # ELF files: regular files starting with \x7fELF.
 elfs=()
