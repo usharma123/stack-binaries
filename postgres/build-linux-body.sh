@@ -268,7 +268,8 @@ make -C "$SRC/libxslt" install
 log "PostgreSQL $PG_VERSION"
 unpack "$DL/$(basename "$PG_URL")" postgres
 # -rpath-link lets the linker follow libpq's own dependencies into $DEPS without recording
-# anything; --as-needed keeps libraries a program does not use out of its NEEDED list.
+# anything; --as-needed keeps libraries a program does not use out of its NEEDED list. There is
+# no build ID, as patchelf 0.12 cannot edit every program that has one.
 (cd "$SRC/postgres" && ./configure \
     --prefix="$STAGE" \
     --with-icu --with-openssl --with-lz4 --with-zstd --with-uuid=e2fs \
@@ -277,7 +278,7 @@ unpack "$DL/$(basename "$PG_URL")" postgres
     CC="$CC" \
     CFLAGS="-O2" \
     CPPFLAGS="-I$DEPS/include" \
-    LDFLAGS="-L$DEPS/lib -Wl,-rpath-link,$DEPS/lib -Wl,--as-needed" \
+    LDFLAGS="-L$DEPS/lib -Wl,-rpath-link,$DEPS/lib -Wl,--as-needed -Wl,--build-id=none" \
     ICU_CFLAGS="-I$DEPS/include" ICU_LIBS="-L$DEPS/lib -licui18n -licuuc -licudata" \
     LZ4_CFLAGS="-I$DEPS/include" LZ4_LIBS="$DEPS/lib/liblz4.a" \
     ZSTD_CFLAGS="-I$DEPS/include" ZSTD_LIBS="$DEPS/lib/libzstd.a" \
@@ -347,7 +348,7 @@ for f in "${elfs[@]}"; do
   # Debug sections name the build's object files; strip before patchelf rewrites the file.
   strip --strip-debug "$f"
   # --set-rpath writes DT_RUNPATH (and removes any DT_RPATH libtool recorded).
-  patchelf --set-rpath "$runpath" "$f"
+  patchelf --set-rpath "$runpath" "$f" || fail "patchelf failed on ${f#"$STAGE"/}"
 done
 
 log "checking the tree"
