@@ -261,7 +261,10 @@ cp "$SRC/lz4/lib/LICENSE" "$lic/lz4/LICENSE"          # the library's (BSD-2-Cla
 cp "$SRC/zstd/LICENSE" "$lic/zstd/LICENSE"            # BSD-3-Clause ...
 cp "$SRC/zstd/COPYING" "$lic/zstd/COPYING"            # ... or GPLv2, at the user's choice
 cp "$SRC/pgvector/LICENSE" "$lic/pgvector/LICENSE"
-cp "$here/snowball-COPYING" "$lic/snowball/COPYING"    # the stemmers in PostgreSQL's sources
+# The stemmers in PostgreSQL's sources. A major that vendors a later Snowball has its own copy.
+snowball=$here/snowball-COPYING-$PG_MAJOR
+[ -f "$snowball" ] || snowball=$here/snowball-COPYING
+cp "$snowball" "$lic/snowball/COPYING"
 # The notices that exist only as comments in the sources.
 notices() { local to=$1; shift; (cd "$SRC" && /usr/bin/python3 -I "$here/../tools/notices.py" "$@") > "$lic/$to/NOTICES"; }
 notices postgresql postgres/src postgres/contrib

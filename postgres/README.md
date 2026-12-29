@@ -7,10 +7,10 @@ relative to the repository root.
 
 | File | What it is |
 |---|---|
-| `postgres/<major>.env` | The PostgreSQL release of a major (15 to 18), its digest, its revision (see the top-level README, "Revisions") and `SOURCE_DATE_EPOCH` |
+| `postgres/<major>.env` | The PostgreSQL release of a major (15 to 19), its digest, its revision (see the top-level README, "Revisions") and `SOURCE_DATE_EPOCH` |
 | `postgres/versions.env` | The other pinned upstream sources with the digests upstream publishes, the ICU rule |
 | `postgres/bump.sh` | Writes `<major>.env` for new PostgreSQL releases |
-| `postgres/snowball-COPYING` | The notice of the Snowball stemmers, which PostgreSQL's sources do not contain |
+| `postgres/snowball-COPYING`, `postgres/snowball-COPYING-19` | The notice of the Snowball stemmers, which PostgreSQL's sources do not contain; 19 vendors a later Snowball |
 | `postgres/build-macos.sh` | The launcher: takes the recipe lock, then always `exec env -i <allowlist>` the build body |
 | `postgres/build-macos-body.sh` | The build (refuses to run unless the launcher started it): download, verify, build deps and Postgres, make relocatable, check, pack twice, validate the archive, moved-tree gate, publish |
 | `postgres/build-linux.sh`, `postgres/build-linux-body.sh` | The same for Linux (x86_64, aarch64; glibc): see "Linux x64 / arm64 (glibc)" below |

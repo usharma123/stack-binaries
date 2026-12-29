@@ -14,8 +14,8 @@ Versions and source URLs are the ones the recipes pin (`postgres/<major>.env`, `
 
 | Component | Version | Licence | Source | In the tarball | Notice files (`share/licenses/...`) |
 | --- | --- | --- | --- | --- | --- |
-| PostgreSQL (server, client tools, contrib extensions, bundled time zone data) | 15.20, 16.16, 17.12 or 18.7 | PostgreSQL Licence; the tz data is public domain | https://ftp.postgresql.org/pub/source/ | all platforms | `postgresql/COPYRIGHT`, `postgresql/NOTICES` (such as `snprintf.c`, the regular expression engine, `pgcrypto`) |
-| Snowball stemmers (in PostgreSQL's sources, which name the licence but do not contain it) | as vendored in PostgreSQL | BSD-3-Clause | https://github.com/snowballstem/snowball/blob/d19326ac6c1b9a417fc872f7c2f845265a5e9ece/COPYING | all platforms | `snowball/COPYING` |
+| PostgreSQL (server, client tools, contrib extensions, bundled time zone data) | 15.20, 16.16, 17.12, 18.7 or 19.0 | PostgreSQL Licence; the tz data is public domain | https://ftp.postgresql.org/pub/source/ | all platforms | `postgresql/COPYRIGHT`, `postgresql/NOTICES` (such as `snprintf.c`, the regular expression engine, `pgcrypto`) |
+| Snowball stemmers (in PostgreSQL's sources, which name the licence but do not contain it) | as vendored in PostgreSQL | BSD-3-Clause | https://github.com/snowballstem/snowball/blob/d19326ac6c1b9a417fc872f7c2f845265a5e9ece/COPYING (19: `2d2e312df56f2ede014a4ffb3e91e6dea43c24be`) | all platforms | `snowball/COPYING` |
 | ICU (ICU4C) | 78.3 | Unicode-3.0, plus the third-party data notices in the same file | https://github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-sources.tgz | all platforms, shared libraries | `icu/LICENSE`, `icu/NOTICES` |
 | OpenSSL | 3.6.5 | Apache-2.0 | https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz | all platforms, shared libraries | `openssl/LICENSE.txt`, `openssl/NOTICES` |
 | LZ4 (library) | 1.11.1 | BSD-2-Clause | https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz | all platforms, static | `lz4/LICENSE` |

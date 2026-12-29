@@ -2,7 +2,7 @@
 
 Build recipes and release tarballs for the service binaries that Stack's presets install:
 
-- **PostgreSQL** 15, 16, 17 and 18 for the `postgres` preset, each with
+- **PostgreSQL** 15, 16, 17, 18 and 19 for the `postgres` preset, each with
   [pgvector](https://github.com/pgvector/pgvector) and the contrib extensions, and
 - **Valkey** for the `redis` preset (8.1.12; Valkey keeps the `redis-server` and `redis-cli`
   names as links, so the preset and project tasks keep working).
@@ -65,7 +65,7 @@ newer glibc.
 ## CI builds
 
 `.github/workflows/build.yml` runs on every pull request and on manual dispatch (no schedule,
-no push trigger). A target is one PostgreSQL major (`postgres-15` to `postgres-18`) or `valkey`.
+no push trigger). A target is one PostgreSQL major (`postgres-15` to `postgres-19`) or `valkey`.
 Jobs, per target:
 
 1. **plan** (one job for the run): the targets and the release tag of each (`ci/plan.sh`, from the
@@ -115,7 +115,7 @@ archive the recipes download is checked against a digest pinned in this reposito
 ICU, SHA-256 for the others) and, except zlib and pgvector, against the one upstream publishes.
 
 One PostgreSQL major takes about 63 runner minutes (17 of them macOS), Valkey about 11 (measured
-on the first release run): about 4 h 15 min for the four majors and 4 h 25 min for everything.
+on the first release run), so about 5 h 15 min for the five majors and 5 h 25 min for everything.
 The runners are free for a public repository. The jobs run side by side, so a run lasts as long
 as its slowest build plus the smoke tests, or longer when the macOS jobs (two per target) wait
 for runners.
@@ -161,7 +161,7 @@ has exactly one top-level directory, named like the file without `.tar.gz`.
 builds of one upstream release: `postgres-18.7-1`, then `postgres-18.7-2` for the same PostgreSQL
 with, say, a newer OpenSSL.
 
-- **15, 16 and 18 always have a revision**, from 1. Stack 0.3.1 and older do not see a tag with a
+- **15, 16, 18 and 19 always have a revision**, from 1. Stack 0.3.1 and older do not see a tag with a
   revision, and resolve `latest`, or no version, to the highest tag without one. A tag
   `postgres-18.7` would move their users from 17 to 18, whose data directory is another format.
   `ci/plan.sh` refuses to build such a release.
@@ -175,7 +175,7 @@ PostgreSQL publishes a new minor release of every supported major on the same da
 announced a year ahead. To publish all of ours that day:
 
 1. `git switch -c postgres-security`
-2. `postgres/bump.sh 15.21 16.17 17.13 18.8` writes the four `postgres/<major>.env` files.
+2. `postgres/bump.sh 15.21 16.17 17.13 18.8 19.1` writes the five `postgres/<major>.env` files.
 3. For an OpenSSL, ICU, libxml2 or libxslt fix, edit `postgres/versions.env` as well.
 4. `git commit -am "Update PostgreSQL" && git push -u origin HEAD && gh pr create --fill`
 5. Wait for the checks of the pull request: they build and test all changed majors.
@@ -183,7 +183,7 @@ announced a year ahead. To publish all of ours that day:
 7. `gh workflow run build.yml --ref main -f targets=unpublished -f release=true`
 8. `gh run watch` until the release job is done, which has then downloaded and checked every asset.
    If it fails, see "A failed release job" below.
-9. `git ls-remote --tags origin` lists the four new tags.
+9. `git ls-remote --tags origin` lists the five new tags.
 10. In a project, `stack compile --update` moves the lock and `stack up` installs the release.
 
 For a library fix between PostgreSQL releases, replace step 2 by raising `PG_REVISION` in each
